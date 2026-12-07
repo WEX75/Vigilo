@@ -91,10 +91,13 @@ export default function EventLog() {
   const armedNow = useStore((state) => state.status.armed_now);
   const connected = useStore((state) => state.connected);
   const soundReady = useStore((state) => state.soundReady);
+  const soundOn = useStore((state) => state.soundOn);
+  const toggleSound = useStore((state) => state.toggleSound);
 
   const warnings = [
     connected && arming && whyNoAlerts(reguliActive, arming, armedNow),
-    !soundReady && 'Sunetul este blocat de browser până la primul click în pagină.',
+    !soundOn && 'Sunetul este oprit în acest browser: incidentele noi apar în listă, fără alarmă sonoră.',
+    soundOn && !soundReady && 'Sunetul este blocat de browser până la primul click în pagină.',
   ].filter(Boolean);
 
   return (
@@ -158,17 +161,29 @@ export default function EventLog() {
             <span className="w-2 h-5 bg-amber-400 rounded-sm"></span>
             Alerte Live
           </h2>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={redaAlarmaSonora}
-              className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-md font-medium transition cursor-pointer"
-            >
-              Testează sunetul
-            </button>
-            <span className="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">
-              {incidents.length}
+          <span className="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">
+            {incidents.length}
+          </span>
+        </div>
+
+        <div className="flex justify-between items-center mb-3">
+          <button
+            role="switch"
+            aria-checked={soundOn}
+            onClick={toggleSound}
+            className="flex items-center gap-2 text-xs font-medium text-slate-300 cursor-pointer"
+          >
+            <span className={`w-9 h-5 p-0.5 rounded-full transition ${soundOn ? 'bg-emerald-500' : 'bg-slate-600'}`}>
+              <span className={`block w-4 h-4 rounded-full bg-white transition ${soundOn ? 'translate-x-4' : ''}`}></span>
             </span>
-          </div>
+            {soundOn ? 'Sunet pornit' : 'Sunet oprit'}
+          </button>
+          <button
+            onClick={redaAlarmaSonora}
+            className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-md font-medium transition cursor-pointer"
+          >
+            Testează sunetul
+          </button>
         </div>
 
         {warnings.map((warning) => (

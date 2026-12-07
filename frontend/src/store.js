@@ -3,6 +3,7 @@ import { apiService } from './api';
 import { connectEvents } from './events';
 import { isNewHighIncident, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
 import { deblocheazaSunetul, redaAlarmaSonora } from './soundAlert';
+import { loadSoundOn, saveSoundOn } from './soundSetting';
 
 const OFFLINE_STATUS = { fps: 0, people: 0, armed_now: false, snooze_seconds: 3600 };
 
@@ -21,7 +22,8 @@ export const useStore = create((set, get) => {
 
   const receiveIncidents = (incoming, { silent = false } = {}) => {
     const current = get().incidents;
-    if (!silent && incoming.some((incident) => isNewHighIncident(current, incident))) redaAlarmaSonora();
+    const sounds = !silent && get().soundOn;
+    if (sounds && incoming.some((incident) => isNewHighIncident(current, incident))) redaAlarmaSonora();
     set({ incidents: mergeIncidents(current, incoming) });
   };
 
@@ -50,10 +52,17 @@ export const useStore = create((set, get) => {
     loaded: false,
     error: null,
     soundReady: false, // browsers block audio until the first click in the page
+    soundOn: loadSoundOn(),
 
     unlockSound: async () => {
       await deblocheazaSunetul();
       set({ soundReady: true });
+    },
+
+    toggleSound: () => {
+      const soundOn = !get().soundOn;
+      saveSoundOn(soundOn);
+      set({ soundOn });
     },
 
     connect: () => connectEvents({
