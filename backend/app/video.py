@@ -12,6 +12,7 @@ from typing import Any, Protocol, get_args
 import cv2
 import numpy as np
 
+from .rtsp_proxy import ThreadedRtspProxy, camera_address, via_proxy
 from .schemas import SourceConfig, SourceKind
 
 logger = logging.getLogger(__name__)
@@ -68,8 +69,18 @@ class _OpenCvSource:
          self._cap = None
 
 
+def rtsp_proxy_enabled() -> bool:
+ """VIGILO_RTSP_PROXY=1: reach RTSP cameras through the local proxy (cameras that ignore OPTIONS)."""
+ return os.environ.get("VIGILO_RTSP_PROXY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 class RtspSource(_OpenCvSource):
- """RTSP stream reader with automatic reconnect when frames drop."""
+ """RTSP stream reader with automatic reconnect when frames drop.
+
+ With `proxy` (default: VIGILO_RTSP_PROXY) OpenCV opens the same address on a local
+ RtspProxy, which answers OPTIONS for cameras that never do. `uri` keeps the camera's
+ address, so the API and the logs still show the real camera (masked).
+ """
 
  kind = "rtsp"
 
@@ -78,9 +89,28 @@ class RtspSource(_OpenCvSource):
      uri: str,
      capture_factory: CaptureFactory = cv2.VideoCapture,
      reconnect_delay: float = 0.5,
+     proxy: bool | None = None,
  ) -> None:
-     super().__init__("rtsp", uri, uri, capture_factory=capture_factory)
+     self._proxy: ThreadedRtspProxy | None = None
+     target = uri
+     if rtsp_proxy_enabled() if proxy is None else proxy:
+         self._proxy = ThreadedRtspProxy(*camera_address(uri))
+         target = via_proxy(uri, self._proxy.start())
+         # Video over the same TCP connection, through the proxy, instead of separate UDP ports.
+         os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+     try:
+         super().__init__("rtsp", uri, target, capture_factory=capture_factory)
+     except Exception:
+         if self._proxy is not None:
+             self._proxy.stop()
+         raise
      self._reconnect_delay = reconnect_delay
+
+ def close(self) -> None:
+     super().close()
+     if self._proxy is not None:
+         self._proxy.stop()
+         self._proxy = None
 
  def read(self) -> np.ndarray | None:
      if self._cap is None:
