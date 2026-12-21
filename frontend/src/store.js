@@ -6,7 +6,7 @@ import { createAlarmController } from './alarmController';
 import {
   askNotificationPermission, desktopNotifier, notificationPermission, titleBlinker,
 } from './alarmEffects';
-import { MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
+import { followArmingMode, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
 import { browserSiren, deblocheazaSunetul } from './soundAlert';
 import { loadSoundOn, saveSoundOn } from './soundSetting';
 
@@ -108,7 +108,7 @@ export const useStore = create((set, get) => {
       onClose: () => set({ connected: false, status: OFFLINE_STATUS }),
       onMessage: (message) => {
         if (message.type === 'incident') receiveIncidents([message.incident]);
-        else if (message.type === 'status') set({ status: message });
+        else if (message.type === 'status') set((state) => ({ status: message, arming: followArmingMode(state.arming, message) }));
       },
     }),
 

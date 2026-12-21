@@ -208,7 +208,19 @@ All settings are in `.env`, in the repository root (not in `backend/` or `fronte
    ```
 
    The chat ID is the number after `"chat":{"id":`. Put it in `TELEGRAM_CHAT_ID`, and the second person's in `TELEGRAM_ESCALATION_CHAT_ID`. If the result is empty, send the bot another message and reload the page.
-4. Start the backend. The log must say `notifications: Telegram`.
+4. Start the backend. The log must say `notifications: Telegram` and then `Telegram commands registered`.
+
+The bot answers these commands, in Romanian, and shows them in the `/` menu:
+
+| Command | What it does |
+| --- | --- |
+| `/arm` | Arm now, whatever the schedule says |
+| `/disarm` | Disarm now ("it is me") |
+| `/schedule` | Go back to arming by schedule |
+| `/status` | Armed or not, camera fps, people in view, open incidents |
+| `/photo` | The current camera image, with the person boxes |
+
+Every alert also has a **Sunt eu / Dezarmează** button: it marks that incident as a false alarm and disarms the system. Only the two chats in `TELEGRAM_CHAT_ID` and `TELEGRAM_ESCALATION_CHAT_ID` can use the commands and the buttons. Messages from any other chat are ignored and logged with their chat ID only, never their text.
 
 ### Demo values
 
@@ -286,7 +298,7 @@ The laptop's own webcam gave similar numbers in an earlier run: 26 to 28 images 
 - **No face recognition and no identification.** The model only answers "is this a person". Tracking numbers are temporary and are not stored.
 - **No continuous recording.** An image is saved only when an incident opens, one per incident.
 - **Photos are deleted** after `SNAPSHOT_RETENTION_DAYS`, 7 days by default. This covers the copies kept by Vigilo, not the ones already sent to Telegram chats.
-- **Video is processed in the shop.** Only the incident message and its photo leave it, through Telegram.
+- **Video is processed in the shop.** Only the incident message and its photo leave it, through Telegram, plus the current image when the owner asks for it with `/photo` (not saved on disk).
 - The database holds only zones, rules, settings and incidents.
 
 An [automated test](backend/tests/test_privacy.py) checks that no image is saved without an incident and that old photos are deleted.

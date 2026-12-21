@@ -45,6 +45,7 @@ from .origins import OriginGuard, allowed_hosts_from_env, allowed_origins_from_e
 from .schedule import ArmingController
 from .schemas import (
  ArmingConfig,
+ ArmingMode,
  ArmingState,
  Incident,
  Rule,
@@ -57,6 +58,7 @@ from .schemas import (
 )
 from .security import DEFAULT_CAMERA_OFFLINE_SECONDS, SecurityEngine
 from .snapshots import SnapshotStore
+from .telegram_commands import CommandRouter, SystemStatus
 from .tracker import FRAME_HEIGHT, FRAME_WIDTH, PersonTracker, Tracker, annotate_frame, encode_jpeg, letterbox_640x480
 from .video import VideoSource, create_video_source, mask_credentials, source_config_from_env
 
@@ -288,6 +290,39 @@ class PipelineRunner:
              self._source = None
 
 
+class PipelineControl:
+ """SystemControl for the Telegram commands, on top of the running pipeline (Adapter)."""
+
+ def __init__(self, pipeline: PipelineRunner) -> None:
+     self._p = pipeline
+
+ def set_arming_mode(self, mode: ArmingMode) -> ArmingState:
+     return set_arming_mode(self._p, mode)
+
+ def status(self) -> SystemStatus:
+     stats = self._p.get_stats()
+     open_incidents = sum(1 for i in self._p.incidents_repo.recent(500) if i.status in ("open", "escalated"))
+     return SystemStatus(
+         arming=self._p.arming.state(self._p.clock.now()),
+         fps=stats.fps,
+         people=stats.people,
+         open_incidents=open_incidents,
+     )
+
+ def current_frame(self) -> bytes | None:
+     stats = self._p.get_stats()
+     # A frame older than the fps window means the camera stopped: no stale photo.
+     return stats.latest_jpeg if stats.fps > 0 else None
+
+
+def set_arming_mode(p: PipelineRunner, mode: ArmingMode) -> ArmingState:
+ """Change only the arming mode (Telegram /arm, /disarm, /schedule, "Sunt eu"), keep the schedule."""
+ cfg = p.arming.configure(p.arming.get_config().model_copy(update={"mode": mode}))
+ p.settings.set_arming(cfg)
+ logger.info("arming mode set to %s", mode)
+ return p.arming.state(p.clock.now())
+
+
 def _pipeline(request: Request) -> PipelineRunner:
  return request.app.state.pipeline
 
@@ -360,6 +395,10 @@ def create_app(
              incidents_mgr.mark_false_alarm(incident_id, now)
          elif action == "snooze":
              incidents_mgr.snooze(incident_id, now)
+         elif action == "disarm":
+             # "Sunt eu / Dezarmează": the owner is there, so this alert was not a break-in.
+             incidents_mgr.mark_false_alarm(incident_id, now)
+             set_arming_mode(app.state.pipeline, "disarmed")
 
      active_notifier = notifier if notifier is not None else create_notifier(
          on_action=handle_telegram_action, snooze_seconds=snooze_seconds
@@ -374,7 +413,6 @@ def create_app(
          repo=incidents_repo,
          async_delivery=(notifier is None),
      )
-     active_notifier.start()
 
      pipeline = PipelineRunner(
          db=db,
@@ -394,6 +432,11 @@ def create_app(
          tracker_factory=tracker_factory,
      )
      app.state.pipeline = pipeline
+     if isinstance(active_notifier, TelegramNotifier):
+         router = CommandRouter(PipelineControl(pipeline), now=resolved_clock.now)
+         active_notifier.set_command_handler(router.handle)
+     # Started after the pipeline exists: button presses and commands act on it.
+     active_notifier.start()
      if auto_start:
          pipeline.start()
 
@@ -598,6 +641,8 @@ def create_app(
              "type": "status",
              "fps": stats.fps,
              "armed_now": p.arming.is_armed(p.clock.now()),
+             # Lets the dashboard follow a mode changed from Telegram (/arm, /disarm, /schedule).
+             "arming_mode": p.arming.get_config().mode,
              "people": stats.people,
              "snooze_seconds": p.incidents.snooze_seconds,
          }
