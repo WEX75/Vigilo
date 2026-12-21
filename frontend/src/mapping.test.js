@@ -8,7 +8,10 @@ import {
   followArmingMode,
   formatDuration,
   incidentSummary,
+  isPoseRule,
   mergeIncidents,
+  needsForbiddenZone,
+  ruleLabel,
   zoneFromApi,
   zoneToApi,
 } from './mapping.js';
@@ -57,6 +60,18 @@ test('a rule carries only the fields of its type', () => {
   assert.deepEqual(buildRule({ ...form, type: 'repeated_entries' }, 'z1'), {
     zone_id: 'z1', type: 'repeated_entries', severity: 'low', entries: 4, window_seconds: 600,
   });
+});
+
+test('pose rules are always low severity and need a forbidden zone', () => {
+  const form = { type: 'crouching', seconds: '5', severity: 'high' };
+  assert.deepEqual(buildRule(form, 'z1'), { zone_id: 'z1', type: 'crouching', severity: 'low', seconds: 5 });
+  assert.equal(isPoseRule('lying_still'), true);
+  assert.equal(isPoseRule('loiter'), false);
+  assert.deepEqual(
+    ['loiter', 'group', 'intrusion', 'crouching', 'hands_high', 'lying_still'].map(needsForbiddenZone),
+    [true, false, false, true, true, true],
+  );
+  assert.equal(ruleLabel('hands_high'), 'Mâini ridicate');
 });
 
 test('invalid rule numbers are rejected', () => {

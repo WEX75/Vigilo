@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { buildRule, RULE_FIELDS, RULE_TYPES } from '../mapping';
+import { buildRule, isPoseRule, needsForbiddenZone, RULE_FIELDS, RULE_TYPES } from '../mapping';
 import { useStore } from '../store';
 
-const formFor = (type) => ({ type, severity: 'high', ...RULE_TYPES[type].defaults });
+const formFor = (type) => ({ type, severity: isPoseRule(type) ? 'low' : 'high', ...RULE_TYPES[type].defaults });
 
 export default function ControlPanel() {
   const zoneDesenate = useStore((state) => state.zoneDesenate);
@@ -17,9 +17,9 @@ export default function ControlPanel() {
       alert("Selectează o zonă!");
       return;
     }
-    // The backend ignores loiter rules outside forbidden zones, so such a rule would never fire.
-    if (form.type === 'loiter' && zona.tip !== 'interzisa') {
-      alert("Staționarea prelungită funcționează doar în zone interzise!");
+    // The backend ignores loiter and pose rules outside forbidden zones, so such a rule would never fire.
+    if (needsForbiddenZone(form.type) && zona.tip !== 'interzisa') {
+      alert(`${RULE_TYPES[form.type].label}: regula funcționează doar în zone interzise!`);
       return;
     }
     const regula = buildRule(form, zona.id);
@@ -96,9 +96,11 @@ export default function ControlPanel() {
               id="rule-severity"
               value={form.severity}
               onChange={(e) => setForm({ ...form, severity: e.target.value })}
-              className={inputClass}
+              disabled={isPoseRule(form.type)}
+              title={isPoseRule(form.type) ? 'Regulile de postură sunt mereu de gravitate scăzută, fără sirenă' : undefined}
+              className={`${inputClass} disabled:opacity-60`}
             >
-              <option value="high">Ridicată (cu sunet)</option>
+              {!isPoseRule(form.type) && <option value="high">Ridicată (cu sunet)</option>}
               <option value="low">Scăzută</option>
             </select>
           </div>

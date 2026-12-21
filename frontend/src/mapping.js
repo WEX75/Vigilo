@@ -10,7 +10,16 @@ export const RULE_TYPES = {
   group: { label: 'Grup de persoane', defaults: { min_people: 3, seconds: 10 } },
   repeated_entries: { label: 'Intrări repetate', defaults: { entries: 3, window_seconds: 600 } },
   intrusion: { label: 'Intruziune', defaults: { seconds: 2 } },
+  // Pose rules: body posture at the door, always low severity (no siren), only in forbidden zones.
+  crouching: { label: 'Persoană ghemuită', defaults: { seconds: 5 }, pose: true },
+  hands_high: { label: 'Mâini ridicate', defaults: { seconds: 3 }, pose: true },
+  lying_still: { label: 'Persoană căzută, nemișcată', defaults: { seconds: 10 }, pose: true },
 };
+
+export const isPoseRule = (type) => Boolean(RULE_TYPES[type]?.pose);
+
+// Rules the backend evaluates only in forbidden zones.
+export const needsForbiddenZone = (type) => type === 'loiter' || isPoseRule(type);
 
 export const RULE_FIELDS = {
   seconds: { label: 'Durată (secunde)', min: 0 },
@@ -62,7 +71,7 @@ export function zoneFromApi({ id, name, kind, rect: [x, y, width, height] }) {
 
 /** Build the POST /api/rules body from form strings, or null if a number is invalid. */
 export function buildRule(form, zoneId) {
-  const rule = { zone_id: zoneId, type: form.type, severity: form.severity };
+  const rule = { zone_id: zoneId, type: form.type, severity: isPoseRule(form.type) ? 'low' : form.severity };
   for (const name of Object.keys(RULE_TYPES[form.type].defaults)) {
     const { min, integer } = RULE_FIELDS[name];
     const value = String(form[name]).trim() === '' ? NaN : Number(form[name]);

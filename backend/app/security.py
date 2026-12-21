@@ -1,23 +1,27 @@
 """Security behavior engine: loitering, groups, repeated entries, intrusion,
-and camera offline detection.
+body postures (crouching, hands high, lying still) and camera offline detection.
 
-Pure Python. Receives tracked people and an injected timestamp; knows nothing
-about OpenCV, YOLO, or network I/O.
+Pure Python. Receives tracked people (with keypoints when the pose analyzer looked at
+them) and an injected timestamp; knows nothing about OpenCV, YOLO, or network I/O.
 """
 
 from __future__ import annotations
 
+import math
 import threading
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .schemas import Rule, Severity, Track, Zone
-from .zones import assign
+from .postures import posture_observed
+from .schemas import POSE_RULE_TYPES, Rule, Severity, Track, Zone
+from .zones import anchor_point, assign
 
 DEBOUNCE_SECONDS = 1.0
 DEFAULT_CAMERA_OFFLINE_SECONDS = 30.0
+# lying_still: the feet may move this much (normalized) and still count as still.
+STILL_TOLERANCE = 0.04
 
 
 @dataclass(frozen=True)
@@ -208,6 +212,69 @@ class _RepeatedEntriesTracker:
      return None
 
 
+class _PoseRuleTracker:
+ """Same track showing a posture (crouching, hands_high, lying_still) in a forbidden zone for `seconds`.
+
+ For lying_still the person must also stay in place: moving more than STILL_TOLERANCE
+ starts the count again.
+ """
+
+ def __init__(self, rule: Rule, debounce: float = DEBOUNCE_SECONDS) -> None:
+     self.rule = rule
+     self._debounce = debounce
+     self._per_track: dict[int, DebouncedCondition] = {}
+     self._still_from: dict[int, tuple[float, float]] = {}
+     self._triggered_tracks: set[int] = set()
+
+ def _restart_if_moved(self, track: Track, now: float) -> None:
+     tid = track.track_id
+     assert tid is not None
+     position = anchor_point(track.box)
+     start = self._still_from.setdefault(tid, position)
+     if math.dist(start, position) > STILL_TOLERANCE:
+         self._per_track[tid] = DebouncedCondition(grace=self._debounce)
+         self._per_track[tid].update(True, now)
+         self._still_from[tid] = position
+
+ def update(self, zone: Zone, tracks: Sequence[Track], now: float) -> list[RuleHit]:
+     if zone.kind != "forbidden":
+         return []
+
+     showing = {
+         t.track_id: t for t in tracks if t.track_id is not None and posture_observed(self.rule.type, t)
+     }
+     hits: list[RuleHit] = []
+     for tid in sorted(set(self._per_track) | set(showing)):
+         cond = self._per_track.setdefault(tid, DebouncedCondition(grace=self._debounce))
+         cond.update(tid in showing, now)
+         if not cond.active:
+             self._per_track.pop(tid, None)
+             self._still_from.pop(tid, None)
+             self._triggered_tracks.discard(tid)
+             continue
+         if self.rule.type == "lying_still" and tid in showing:
+             self._restart_if_moved(showing[tid], now)
+             cond = self._per_track[tid]
+
+         if tid not in self._triggered_tracks and cond.held_for(now) >= self.rule.seconds:
+             self._triggered_tracks.add(tid)
+             hits.append(
+                 RuleHit(
+                     zone_id=zone.id,
+                     zone_name=zone.name,
+                     rule_id=self.rule.id,
+                     rule_type=self.rule.type,
+                     severity=self.rule.severity,
+                     people_count=_distinct_people_count(tracks),
+                     detail={"seconds": self.rule.seconds, "track_id": tid},
+                 )
+             )
+     return hits
+
+
+_RuleTracker = _ContinuousRuleTracker | _LoiterRuleTracker | _RepeatedEntriesTracker | _PoseRuleTracker
+
+
 def _distinct_people_count(tracks: Sequence[Track]) -> int:
  tracked = {t.track_id for t in tracks if t.track_id is not None}
  untracked = sum(1 for t in tracks if t.track_id is None)
@@ -227,7 +294,7 @@ class SecurityEngine:
      self._offline_seconds = offline_seconds
      self._zones: dict[str, Zone] = {}
      self._rules: list[Rule] = []
-     self._trackers: dict[str, _ContinuousRuleTracker | _LoiterRuleTracker | _RepeatedEntriesTracker] = {}
+     self._trackers: dict[str, _RuleTracker] = {}
      self._last_frame_at: float | None = None
      self._offline_triggered = False
      self.configure(zones, rules)
@@ -242,9 +309,11 @@ class SecurityEngine:
      self._trackers = {rule.id: self._new_tracker(rule) for rule in self._rules}
 
  @staticmethod
- def _new_tracker(rule: Rule) -> _ContinuousRuleTracker | _LoiterRuleTracker | _RepeatedEntriesTracker:
+ def _new_tracker(rule: Rule) -> _RuleTracker:
      if rule.type == "loiter":
          return _LoiterRuleTracker(rule)
+     if rule.type in POSE_RULE_TYPES:
+         return _PoseRuleTracker(rule)
      if rule.type == "repeated_entries":
          return _RepeatedEntriesTracker(rule)
      return _ContinuousRuleTracker(rule)
@@ -273,13 +342,33 @@ class SecurityEngine:
              zone = self._zones[rule.zone_id]
              zone_tracks = per_zone.get(zone.id, [])
              tracker = self._trackers[rule.id]
-             if isinstance(tracker, _LoiterRuleTracker):
+             if isinstance(tracker, (_LoiterRuleTracker, _PoseRuleTracker)):
                  hits.extend(tracker.update(zone, zone_tracks, now))
              else:
                  hit = tracker.update(zone, zone_tracks, now)
                  if hit is not None:
                      hits.append(hit)
          return hits
+
+ def pose_candidates(self, tracks: Sequence[Track], *, armed: bool) -> list[Track]:
+     """People the pose analyzer should look at: armed, inside a forbidden zone with a pose rule.
+
+     Everybody else is never sent to the second model, which keeps its cost near zero
+     on a quiet night.
+     """
+     if not armed:
+         return []
+     with self._lock:
+         zones = [
+             self._zones[r.zone_id]
+             for r in self._rules
+             if r.type in POSE_RULE_TYPES and self._zones[r.zone_id].kind == "forbidden"
+         ]
+     if not zones:
+         return []
+     person_tracks = [t for t in tracks if t.label.strip().lower() == "person"]
+     inside = {id(t) for zone_tracks in assign(person_tracks, zones).values() for t in zone_tracks}
+     return [t for t in person_tracks if id(t) in inside]
 
  def check_camera_offline(self, now: float, *, armed: bool) -> RuleHit | None:
      """Check whether no frames have arrived for `offline_seconds` while armed."""

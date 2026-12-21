@@ -22,6 +22,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
+from .analyzers import Analyzer, NullAnalyzer, create_analyzer_from_env
 from .clock import Clock, SystemClock
 from .database import (
  Database,
@@ -53,6 +54,7 @@ from .schemas import (
  RuleType,
  Severity,
  SourceConfig,
+ Track,
  Zone,
  ZoneIn,
 )
@@ -99,6 +101,7 @@ class RulePatch(BaseModel):
 class RuntimeStats:
  fps: float = 0.0
  infer_ms: float = 0.0
+ pose_ms: float = 0.0
  people: int = 0
  latest_jpeg: bytes | None = None
 
@@ -124,6 +127,7 @@ class PipelineRunner:
      tracker: Tracker | None = None,
      source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
      tracker_factory: Callable[[], Tracker] = PersonTracker,
+     analyzer: Analyzer | None = None,
      poll_interval: float = 0.03,
  ) -> None:
      self.db = db
@@ -140,6 +144,7 @@ class PipelineRunner:
 
      self._source_factory = source_factory
      self._tracker_factory = tracker_factory
+     self._analyzer: Analyzer = analyzer if analyzer is not None else NullAnalyzer()
      self._poll_interval = poll_interval
 
      self._lock = threading.RLock()
@@ -158,6 +163,10 @@ class PipelineRunner:
          if self._tracker is not None:
              return self._tracker.name
      return "yolo11n-bytetrack"
+
+ @property
+ def analyzer_name(self) -> str:
+     return self._analyzer.name
 
  def get_source_config(self) -> SourceConfig | None:
      """Current source for API responses, with camera credentials masked."""
@@ -203,6 +212,7 @@ class PipelineRunner:
          return RuntimeStats(
              fps=round(len(self._frame_times) / FPS_WINDOW_SECONDS, 1),
              infer_ms=self._stats.infer_ms,
+             pose_ms=self._stats.pose_ms,
              people=self._stats.people,
              latest_jpeg=self._stats.latest_jpeg,
          )
@@ -242,6 +252,7 @@ class PipelineRunner:
      infer_start = time.perf_counter()
      tracks = tracker.track(boxed)
      infer_ms = (time.perf_counter() - infer_start) * 1000.0
+     tracks, pose_ms = self._analyze_poses(boxed, tracks, armed)
      annotated = annotate_frame(boxed, tracks)
      jpeg = encode_jpeg(annotated)
 
@@ -249,9 +260,9 @@ class PipelineRunner:
      with self._lock:
          self._frame_times.append(self.clock.now())
          self._drop_old_frame_times()
-         self._stats.infer_ms = round(
-             infer_ms if self._stats.infer_ms == 0.0 else (0.8 * self._stats.infer_ms + 0.2 * infer_ms), 1
-         )
+         self._stats.infer_ms = _smooth(self._stats.infer_ms, infer_ms)
+         if pose_ms is not None:
+             self._stats.pose_ms = _smooth(self._stats.pose_ms, pose_ms)
          self._stats.people = people_count
          self._stats.latest_jpeg = jpeg
 
@@ -261,6 +272,18 @@ class PipelineRunner:
 
      self.incidents.check_escalations(now)
      return True
+
+ def _analyze_poses(self, frame: np.ndarray, tracks: list[Track], armed: bool) -> tuple[list[Track], float | None]:
+     """Keypoints for the people in forbidden zones with pose rules, while armed; nobody else."""
+     candidates = self.engine.pose_candidates(tracks, armed=armed)
+     if not candidates:
+         return tracks, None
+     start = time.perf_counter()
+     keypoints = self._analyzer.analyze(frame, candidates)
+     pose_ms = (time.perf_counter() - start) * 1000.0
+     by_track = {id(t): kp for t, kp in zip(candidates, keypoints)}
+     analyzed = [t.model_copy(update={"keypoints": by_track[id(t)]}) if id(t) in by_track else t for t in tracks]
+     return analyzed, pose_ms
 
  def _run_loop(self) -> None:
      while not self._stop_event.is_set():
@@ -323,6 +346,11 @@ def set_arming_mode(p: PipelineRunner, mode: ArmingMode) -> ArmingState:
  return p.arming.state(p.clock.now())
 
 
+def _smooth(previous: float, sample: float) -> float:
+ """Exponential moving average for the timings shown in /api/health."""
+ return round(sample if previous == 0.0 else 0.8 * previous + 0.2 * sample, 1)
+
+
 def _pipeline(request: Request) -> PipelineRunner:
  return request.app.state.pipeline
 
@@ -343,6 +371,8 @@ def create_app(
  retention_days: float | None = None,
  source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
  tracker_factory: Callable[[], Tracker] = PersonTracker,
+ analyzer: Analyzer | None = None,
+ analyzer_factory: Callable[[], Analyzer] = create_analyzer_from_env,
  auto_start: bool = True,
 ) -> FastAPI:
  @asynccontextmanager
@@ -430,6 +460,8 @@ def create_app(
          tracker=tracker,
          source_factory=source_factory,
          tracker_factory=tracker_factory,
+         # The pose model itself loads only when a person first stands in a zone with a pose rule.
+         analyzer=analyzer if analyzer is not None else analyzer_factory(),
      )
      app.state.pipeline = pipeline
      if isinstance(active_notifier, TelegramNotifier):
@@ -465,6 +497,8 @@ def create_app(
          "detector": p.tracker_name,
          "fps": stats.fps,
          "infer_ms": stats.infer_ms,
+         "analyzer": p.analyzer_name,
+         "pose_ms": stats.pose_ms,
          "armed_now": p.arming.is_armed(p.clock.now()),
      }
 
