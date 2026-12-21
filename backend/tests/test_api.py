@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.clock import FakeClock
 from app.main import create_app
 from app.notify import FakeNotifier
-from app.schemas import Track
+from app.schemas import SourceConfig, Track
 from app.tracker import FakeTracker
 from app.video import FakeSource
 
@@ -180,3 +180,63 @@ def test_health_fps_counts_frames_processed_in_the_last_two_seconds(tmp_path: Pa
      assert fps() == 8.0
      run(seconds=1, rate=16)
      assert fps() == 0.0
+
+
+def test_health_reports_how_old_the_last_frame_is(tmp_path: Path) -> None:
+ clock = FakeClock()
+
+ app = create_app(
+     source=FakeSource([blank_frame()]),
+     tracker=FakeTracker(),
+     db_path=tmp_path / "vigilo.db",
+     clock=clock,
+     notifier=FakeNotifier(),
+     snapshot_dir=tmp_path / "snaps",
+     source_factory=lambda _config: FakeSource([blank_frame()]),
+     auto_start=False,
+ )
+
+ with TestClient(app) as client:
+
+     def age() -> float | None:
+         return client.get("/api/health").json()["frame_age_ms"]
+
+     assert age() is None
+     app.state.pipeline.step_once()
+     assert age() == 0.0
+     clock.advance(0.25)
+     assert age() == 250.0
+
+     # A new source has delivered nothing yet. (Not through PUT /api/source: that starts the pipeline.)
+     app.state.pipeline.set_source(SourceConfig(kind="file", uri="demo.mp4"))
+     assert age() is None
+     app.state.pipeline.step_once()
+     assert age() == 0.0
+
+
+def test_frame_age_uses_the_capture_time_of_a_source_with_its_own_reader(tmp_path: Path) -> None:
+ clock = FakeClock()
+
+ class ReaderSource(FakeSource):
+     """Like RtspSource: a background reader stamps each frame when it arrives from the camera."""
+
+     last_frame_at: float | None = None
+
+ source = ReaderSource([blank_frame()])
+ app = create_app(
+     source=source,
+     tracker=FakeTracker(),
+     db_path=tmp_path / "vigilo.db",
+     clock=clock,
+     notifier=FakeNotifier(),
+     snapshot_dir=tmp_path / "snaps",
+     auto_start=False,
+ )
+
+ with TestClient(app) as client:
+     # The reader got a frame 0.1 s ago that the pipeline has not processed yet.
+     source.last_frame_at = clock.now() - 0.1
+     assert client.get("/api/health").json()["frame_age_ms"] == 100.0
+     app.state.pipeline.step_once()
+     clock.advance(0.5)
+     assert client.get("/api/health").json()["frame_age_ms"] == 600.0
