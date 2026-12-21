@@ -223,6 +223,16 @@ VIGILO_ESCALATION_SECONDS=30
 
 Also create the loitering rule with 15 seconds instead of 60.
 
+### Incident descriptions (optional, off by default)
+
+With `VIGILO_DESCRIBE=1`, each new incident's photo is also sent to a vision model running on the same computer through [Ollama](https://ollama.com), which writes one Romanian sentence about what the people do ("Două persoane stau lângă ușa magazinului închis."). The photo never leaves the computer, the alert is not delayed, and any answer that mentions gender, age, hair or clothes is thrown away ([ADR-007](docs/ADR-007-incident-description.md)). The sentence appears under the incident in the dashboard.
+
+```bash
+ollama pull gemma3:4b   # about 3.3 GB
+```
+
+Measured on 21 December 2026 on the laptop above with `python scripts/bench_describe.py`, on four incident photos the model had not seen before: **69 seconds per photo** (68.5 to 69.5), the same with and without the graphics card allowed (Ollama used the processor). An N100 will be slower. The sentences were also unreliable: on an empty street the model saw three people, and on a photo with four people it counted two. Keep it off until a faster and more accurate model is found; the photo itself is what the owner should judge.
+
 ## Camera setup
 
 For a network camera or a recorder, set the source in `.env`:
@@ -293,3 +303,4 @@ Before real use, the shop needs a "Zonă supravegheată video" sign, cameras tha
 - [ADR-002: Frontend state and interactive drawing](docs/ADR-002-frontend-state-canvas.md) (in Romanian). Konva and Zustand.
 - [ADR-003: The move to night security and server-side video](docs/ADR-003-security-pivot.md) (in Romanian).
 - [ADR-004: Running on an always-on computer in the shop](docs/ADR-004-deployment.md) (in Romanian).
+- [ADR-007: An optional incident description by a local vision model](docs/ADR-007-incident-description.md) (in Romanian, proposed, recommended off).
