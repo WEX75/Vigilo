@@ -260,6 +260,8 @@ On 7 December 2026 all of them pass: 121 backend tests (120 without the model) a
 
 [GitHub Actions](.github/workflows/ci.yml) runs the backend tests without the model, the frontend tests and the frontend build on every pull request to `main`. Detection accuracy on real night footage has not been evaluated yet.
 
+[eval/](eval/README.md) runs the whole pipeline on labeled video clips and prints precision, recall and speed. On 12 synthetic clips built from two sample photos (no real footage yet) it reports precision 90.9% and recall 90.9% at 32.5 frames per second; the one missed incident is a group of 4 people in an infrared-like image, where only 2 are detected. The real clips still have to be filmed, as described there.
+
 ## Measured speed
 
 Measured on 7 December 2026 on a laptop with an AMD Ryzen 7 260 (8 cores), on battery in power-saver mode. Detection runs on the processor, not on a graphics card. The video is `vtest.avi`, with several people in view. The values are the median, lowest and highest of 30 readings of `/api/health`, one per second.

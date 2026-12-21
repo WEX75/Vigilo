@@ -1,0 +1,13 @@
+clip,zone,zone_kind,rules,armed,expected,tail_offline_seconds,notes
+clips/synthetic/static_zidane.mp4,0.05 0.55 0.9 0.45,forbidden,loiter group repeated_entries,1,loiter,0,2 people standing still
+clips/synthetic/static_bus.mp4,0.15 0.6 0.7 0.35,forbidden,loiter group repeated_entries,1,loiter group,0,4 people standing still
+clips/synthetic/sway_bus.mp4,0.15 0.6 0.7 0.35,forbidden,loiter group,1,loiter group,0,"4 people, camera sways +-4%"
+clips/synthetic/night_zidane.mp4,0.05 0.55 0.9 0.45,forbidden,loiter group,1,loiter,0,"infrared-like, 2 people"
+clips/synthetic/night_bus.mp4,0.15 0.6 0.7 0.35,forbidden,loiter group,1,loiter group,0,"infrared-like, 4 people"
+clips/synthetic/passby_bus.mp4,0.42 0.6 0.16 0.35,forbidden,loiter group,1,,0,people cross a narrow zone in about 4 s
+clips/synthetic/passby_zidane.mp4,0.3 0.55 0.4 0.45,forbidden,loiter group,1,,0,2 people cross the frame in 12 s
+clips/synthetic/back_and_forth_zidane.mp4,0.3 0.55 0.65 0.45,forbidden,loiter repeated_entries,1,repeated_entries,0,people leave the frame and come back 4 times
+clips/synthetic/intrusion_bus.mp4,0 0 1 1,normal,intrusion,1,intrusion,0,"indoor zone, anybody inside is an intrusion"
+clips/synthetic/disarmed_bus.mp4,0.15 0.6 0.7 0.35,forbidden,loiter group,0,,0,"same as static_bus, system disarmed"
+clips/synthetic/empty_street.mp4,0.2 0.5 0.6 0.5,forbidden,loiter group repeated_entries,1,,0,"no people, light sway and noise"
+clips/synthetic/camera_offline.mp4,0.2 0.5 0.6 0.5,forbidden,loiter,1,camera_offline,35,"5 s of video, then no frames"
