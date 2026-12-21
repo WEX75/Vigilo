@@ -111,6 +111,8 @@ def test_rtsp_reconnect_log_has_no_credentials(caplog: pytest.LogCaptureFixture)
 
  source = RtspSource("rtsp://user:secret@cam/live/ch0", capture_factory=lambda _: ClosedCapture(), reconnect_delay=0.0)
  assert source.read() is None
+ source.close()  # the reader thread would otherwise keep reconnecting for the rest of the session
+ assert not source.running
  assert "disconnected" in caplog.text
  assert "secret" not in caplog.text
 

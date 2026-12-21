@@ -11,7 +11,11 @@ Point = tuple[float, float]
 Box = tuple[float, float, float, float]
 
 ZoneKind = Literal["normal", "forbidden"]
-RuleType = Literal["loiter", "group", "repeated_entries", "intrusion"]
+RuleType = Literal["loiter", "group", "repeated_entries", "intrusion", "crouching", "hands_high", "lying_still"]
+# Rules that need body keypoints from the pose analyzer. Always low severity: no siren.
+POSE_RULE_TYPES: frozenset[str] = frozenset({"crouching", "hands_high", "lying_still"})
+# One COCO keypoint, normalized like boxes: (x, y, confidence).
+Keypoint = tuple[float, float, float]
 Severity = Literal["low", "high"]
 IncidentStatus = Literal["open", "acknowledged", "false_alarm", "escalated", "closed"]
 ArmingMode = Literal["schedule", "armed", "disarmed"]
@@ -40,6 +44,8 @@ class Detection(BaseModel):
  confidence: float = Field(ge=0.0, le=1.0)
  box: Box
  track_id: int | None = None
+ # 17 COCO keypoints, only for people the pose analyzer looked at; never stored.
+ keypoints: list[Keypoint] | None = None
 
 
 Track = Detection
@@ -97,6 +103,10 @@ class RuleIn(BaseModel):
          raise ValueError("min_people is required for group rules")
      if self.type == "repeated_entries" and (self.entries is None or self.window_seconds is None):
          raise ValueError("entries and window_seconds are required for repeated_entries rules")
+     if self.type in POSE_RULE_TYPES and self.severity == "high":
+         if "severity" in self.model_fields_set:
+             raise ValueError(f"{self.type} rules are always low severity")
+         self.severity = "low"
      return self
 
 
@@ -114,6 +124,8 @@ class Incident(BaseModel):
  status: IncidentStatus
  people_count: int
  snapshot_url: str | None = None
+ # Optional one-sentence Romanian description of what people do (VIGILO_DESCRIBE=1), never who they are.
+ description: str | None = None
 
 
 class SourceConfig(BaseModel):

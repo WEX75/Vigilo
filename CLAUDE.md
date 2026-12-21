@@ -1,5 +1,7 @@
 # CLAUDE.md — Vigilo (FIS team project)
 
+Repository: https://github.com/WEX75/Vigilo
+
 Context for every Claude Code session in this repository. Read it fully before changing anything. It replaces the previous Romanian version.
 
 ## 0. How to work with the user (read first)
@@ -40,24 +42,24 @@ This is a Fundamentele Ingineriei Software (FIS) course project at FMI, Universi
 - No "masked person" alarm signal. In winter it fires constantly.
 - No automatic call to 112. A human decides.
 - No in-hours theft detection, weapons or objects. Different product.
-- No Raspberry Pi or dedicated hardware. Runs on a PC or laptop in the shop, or any server.
+- Deployment (ADR-004): Vigilo runs headless on an always-on box in the shop, a small x86 mini PC (such as an Intel N100) or the shop's existing PC, with docker compose and restart: unless-stopped, connected to the cameras over the local network. The laptop is only for setup and for the demo: the dashboard is used to draw zones and rules, after that alerts go to Telegram and the browser sound is a local siren. Not on the camera itself, not in the cloud, not on a Raspberry Pi. Sold and installed by CCTV installers as box plus monthly subscription.
 - No YOLO-World / open vocabulary. yolo11n.pt with the person class is enough and faster.
 
-## 3. Repository state (main, 7 December 2026)
+## 3. Repository state (main, 7 December 2026, after PR #3 and the docs/readme-and-deploy branch)
 
 | Area | State |
 | --- | --- |
-| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 16 modules, about 3,700 lines with tests. pytest -m "not model": 120 passed, 1 deselected (the deselected one loads the real model). |
+| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 15 modules, about 4,600 lines with tests. Extended in PR #2 and PR #3 (webcam as default source, real fps, CORS and host allowlists, durations from .env, cooldown per rule type). pytest -m "not model": 120 passed, 1 deselected (the deselected one loads the real model; with it, 121 passed). |
 | backend/app/ | main.py (create_app + lifespan, routes), schemas.py, video.py (RtspSource, FileSource, DeviceSource, FakeSource), tracker.py (yolo11n + ByteTrack, lazy import), zones.py, schedule.py, security.py, incidents.py, snapshots.py, notify.py, events.py, database.py, origins.py, durations.py, clock.py. |
-| docs/ | ADR-001, ADR-002 (Konva + Zustand), ADR-003 (security pivot, server-side video, sqlite3, Telegram). Existing ADRs are in Romanian; new ADRs may be Romanian too, to match. Next one is ADR-004. |
-| frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Connected to the backend: api.js (REST), events.js (WebSocket with reconnect), store.js (Zustand), mapping.js (pure conversions: 640x480 stage pixels to normalized rect, tip to kind, rule form to API body), tested with npm test (node --test, no extra dependency). Panels: viewport and zones, source, arming, rules, incidents. The dev server listens only on 127.0.0.1. |
+| docs/ | ADR-001, ADR-002 (Konva + Zustand), ADR-003 (security pivot, server-side video, sqlite3, Telegram), ADR-004 (deployment on a box in the shop). ADR-001 is in English and describes the old browser-webcam design, replaced by ADR-003; the others are in Romanian, and new ones should be too. Next one is ADR-005. docs/images/ has the README screenshot. |
+| frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Connected to the backend: api.js (REST), events.js (WebSocket with reconnect), store.js (Zustand), mapping.js (pure conversions: 640x480 stage pixels to normalized rect, tip to kind, rule form to API body), soundSetting.js (sound on/off, kept in localStorage, default on), tested with npm test (node --test, no extra dependency): 14 passed. Panels: viewport and zones, source, arming, rules, incidents (with the sound switch, the sound test button and a note saying why no alert can fire). The dev server listens only on 127.0.0.1. |
 | .env.example | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ESCALATION_CHAT_ID, VIGILO_CONF, VIGILO_SOURCE_KIND, VIGILO_SOURCE_URI, SNAPSHOT_RETENTION_DAYS, VIGILO_CORS_ORIGINS, VIGILO_ALLOWED_HOSTS, and the four alert durations from section 6. The real file is .env in the repository root, never in backend/ or frontend/. .env is in .gitignore. |
 | docker-compose.yml | backend on 8000 (with env_file: .env, a model cache volume and a /data volume with the SQLite database and the snapshots, separate from a native run), frontend on 5173 (nginx with the built page, no hot reload), both published only on 127.0.0.1 because the API has no authentication. The webcam mapping /dev/video0:/dev/video0 is a commented example for Linux. |
-| .github/workflows/ci.yml | Runs pytest -m "not model" -v, npm test and npm run build. |
+| .github/workflows/ci.yml | Runs pytest -m "not model" -v, npm test and npm run build, on pushes to main and feature/** and on pull requests to main. |
 | .claude/settings.json | Already added. Turns off AI attribution in commits and pull requests. |
-| README.md | Outdated: still describes the old browser-webcam object detection. |
+| README.md | Rewritten for Vigilo: how it works, deployment, running, configuration, Telegram, camera, tests, measured speed, privacy. |
 | eval/ | Does not exist yet. |
-| Branches | Only main exists on the remote. The old feature branches were merged or superseded and deleted. |
+| Branches | On the remote: main, plus feature/integration (PR #2) and feature/frontend-wiring (PR #3), both merged and safe to delete. |
 
 ## 4. Architecture (as built)
 
@@ -94,7 +96,7 @@ REST, all under /api:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| GET | /api/health | {"status", "source", "detector", "fps", "infer_ms", "armed_now"}; fps is the number of frames processed per second, averaged over the last 2 seconds |
+| GET | /api/health | {"status", "source", "detector", "fps", "infer_ms", "frame_age_ms", "armed_now"}; fps is the number of frames processed per second, averaged over the last 2 seconds; frame_age_ms is the time since the newest frame arrived from the source (for RTSP, when the background reader got it from the camera), null until the current source has delivered a frame |
 | GET / PUT | /api/source | {"kind": "rtsp" \| "file" \| "device", "uri": "..."}; saved in the DB and reopened on restart; GET masks user:password@ in the uri |
 | GET | /api/video_feed | MJPEG multipart/x-mixed-replace, 640x480 |
 | GET / POST | /api/zones | {"name", "kind": "normal" \| "forbidden", "rect": [x, y, w, h]} normalized |
@@ -106,7 +108,7 @@ REST, all under /api:
 | GET | /api/incidents/{id}/snapshot | incident JPEG |
 | POST | /api/incidents/{id}/ack, /false_alarm, /snooze | actions from the UI and from Telegram |
 
-WebSocket /ws/events: server to client JSON, {"type": "incident", "incident": {...}} and {"type": "status", ...}.
+WebSocket /ws/events: server to client JSON, {"type": "incident", "incident": {...}} and {"type": "status", "fps", "frame_age_ms", "armed_now", "people", "snooze_seconds"}.
 
 Browser requests (REST and WebSocket) are accepted only from VIGILO_CORS_ORIGINS, by default the frontend on port 5173; a foreign Origin gets 403. This includes "Try it out" for POST and PUT in /docs, unless http://localhost:8000 is added to the list. The Host header must be in VIGILO_ALLOWED_HOSTS (default localhost and 127.0.0.1, against DNS rebinding), otherwise the answer is 400.
 
@@ -178,11 +180,11 @@ Docker: `docker compose up --build`.
 
 ## 9. Remaining work, in order
 
-Branch from main: feature/integration. Each step ends with green tests, real diff, commit.
+Branch from main for each step. Each step ends with green tests, real diff, commit.
 
-1. Baseline (done on feature/integration). Run the backend tests and start the backend; show real output. CI runs pytest -m "not model" -v.
+1. Baseline (done, PR #2). Run the backend tests and start the backend; show real output. CI runs pytest -m "not model" -v.
 2. Camera (postponed, see section 7). Use the laptop webcam for now. Later: the RTSP proxy, then document the result in the README.
-3. Frontend wiring (done on feature/frontend-wiring; Carol's code, keep her look and structure):
+3. Frontend wiring (done, PR #3; Carol's code, keep her look and structure):
    - api.js: USE_MOCK = false, base URL from import.meta.env.VITE_API_URL with http://localhost:8000 as default, real routes from section 5, load zones and rules from the backend on start;
    - convert coordonate {x, y, width, height} (stage pixels) to normalized rect and back; tip: 'interzisa' to kind: 'forbidden';
    - VisionViewport.jsx: object-contain, live feed from /api/video_feed, keep the offline fallback;
@@ -190,9 +192,9 @@ Branch from main: feature/integration. Each step ends with green tests, real dif
    - rule form: type, seconds, min people, entries, window; arming panel: mode, schedule, arm/disarm buttons; source panel;
    - sound only on real high incidents; remove every emoji from the UI;
    - npm run build must pass.
-4. Detection quality (the user's focus). Measure FPS and infer_ms on the user's laptop with the real camera. Tune VIGILO_CONF, input size and frame skipping. Check night (infrared, grayscale) images: people must still be detected at the door distance. Record the numbers in the README and, if a setting changes, in ADR-004.
+4. Detection quality (the user's focus). Measure FPS and infer_ms on the user's laptop with the real camera. Tune VIGILO_CONF, input size and frame skipping. Check night (infrared, grayscale) images: people must still be detected at the door distance. Record the numbers in the README and, if a setting changes, in a new ADR. The README has first numbers from the laptop; the real camera, night images and an N100 class mini PC are not measured yet.
 5. Evaluation (eval/): 10 to 20 short clips filmed by the team at a door (normal passers-by, someone waiting, a group, someone coming back, entry inside, camera unplugged), labels.csv with the expected incident per clip, and eval/run_eval.py that runs the real pipeline with FileSource and prints precision, recall and FPS. Clips stay out of git.
-6. README rewritten for Vigilo: what it is, how to run (section 8), camera setup, a real screenshot, test and eval numbers.
+6. README rewritten for Vigilo (done on docs/readme-and-deploy). Eval numbers are added after step 5.
 7. Demo rehearsal (section 10), three times in a row without errors.
 
 ## 10. Demo scenario

@@ -1,12 +1,29 @@
 import { create } from 'zustand';
 import { apiService } from './api';
 import { connectEvents } from './events';
-import { isNewHighIncident, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
-import { deblocheazaSunetul, redaAlarmaSonora } from './soundAlert';
+import { alarmOnIncidents, INITIAL_ALARM, isActiveIncident, silenceAlarm } from './alarm';
+import { createAlarmController } from './alarmController';
+import {
+  askNotificationPermission, desktopNotifier, notificationPermission, titleBlinker,
+} from './alarmEffects';
+import { followArmingMode, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
+import { browserSiren, deblocheazaSunetul } from './soundAlert';
+import { loadSoundOn, saveSoundOn } from './soundSetting';
 
 const OFFLINE_STATUS = { fps: 0, people: 0, armed_now: false, snooze_seconds: 3600 };
 
+const alarmController = createAlarmController({
+  siren: browserSiren,
+  title: titleBlinker,
+  notifier: desktopNotifier,
+});
+
 export const useStore = create((set, get) => {
+  const applyAlarm = () => {
+    const { alarm, incidents, soundOn } = get();
+    alarmController.apply(alarm, incidents, soundOn);
+  };
+
   // Runs a backend action; on failure shows the message and returns false, so forms keep their input.
   const attempt = async (action) => {
     try {
@@ -20,9 +37,14 @@ export const useStore = create((set, get) => {
   };
 
   const receiveIncidents = (incoming, { silent = false } = {}) => {
-    const current = get().incidents;
-    if (!silent && incoming.some((incident) => isNewHighIncident(current, incident))) redaAlarmaSonora();
-    set({ incidents: mergeIncidents(current, incoming) });
+    const { incidents: current, alarm } = get();
+    // Silent (first page load): old incidents never start the alarm, but resolved ones still stop it.
+    const starters = silent ? incoming.filter((incident) => !isActiveIncident(incident)) : incoming;
+    set({
+      incidents: mergeIncidents(current, incoming),
+      alarm: alarmOnIncidents(alarm, current, starters, Date.now()),
+    });
+    applyAlarm();
   };
 
   const loadAll = () => attempt(async () => {
@@ -50,10 +72,32 @@ export const useStore = create((set, get) => {
     loaded: false,
     error: null,
     soundReady: false, // browsers block audio until the first click in the page
+    soundOn: loadSoundOn(),
+    alarm: INITIAL_ALARM,
+    notificationPermission: notificationPermission(),
 
     unlockSound: async () => {
       await deblocheazaSunetul();
       set({ soundReady: true });
+    },
+
+    toggleSound: () => {
+      const soundOn = !get().soundOn;
+      saveSoundOn(soundOn);
+      set({ soundOn });
+      applyAlarm();
+    },
+
+    testSiren: () => alarmController.test(),
+
+    // "Oprește alarma": quiet in this browser only; the incident stays open and Telegram still escalates.
+    silenceAlarm: () => {
+      set((state) => ({ alarm: silenceAlarm(state.alarm) }));
+      applyAlarm();
+    },
+
+    requestNotifications: async () => {
+      set({ notificationPermission: await askNotificationPermission() });
     },
 
     connect: () => connectEvents({
@@ -64,7 +108,7 @@ export const useStore = create((set, get) => {
       onClose: () => set({ connected: false, status: OFFLINE_STATUS }),
       onMessage: (message) => {
         if (message.type === 'incident') receiveIncidents([message.incident]);
-        else if (message.type === 'status') set({ status: message });
+        else if (message.type === 'status') set((state) => ({ status: message, arming: followArmingMode(state.arming, message) }));
       },
     }),
 

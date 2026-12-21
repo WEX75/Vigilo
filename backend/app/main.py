@@ -22,6 +22,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
+from .analyzers import Analyzer, NullAnalyzer, create_analyzer_from_env
 from .clock import Clock, SystemClock
 from .database import (
  Database,
@@ -31,6 +32,7 @@ from .database import (
  UnknownZoneError,
  ZoneRepository,
 )
+from .describe import Describer, attach_incident_describer, create_describer_from_env
 from .durations import seconds_from_env
 from .events import EventBus, InProcessEventBus
 from .incidents import (
@@ -45,6 +47,7 @@ from .origins import OriginGuard, allowed_hosts_from_env, allowed_origins_from_e
 from .schedule import ArmingController
 from .schemas import (
  ArmingConfig,
+ ArmingMode,
  ArmingState,
  Incident,
  Rule,
@@ -52,11 +55,13 @@ from .schemas import (
  RuleType,
  Severity,
  SourceConfig,
+ Track,
  Zone,
  ZoneIn,
 )
 from .security import DEFAULT_CAMERA_OFFLINE_SECONDS, SecurityEngine
 from .snapshots import SnapshotStore
+from .telegram_commands import CommandRouter, SystemStatus
 from .tracker import FRAME_HEIGHT, FRAME_WIDTH, PersonTracker, Tracker, annotate_frame, encode_jpeg, letterbox_640x480
 from .video import VideoSource, create_video_source, mask_credentials, source_config_from_env
 
@@ -97,8 +102,10 @@ class RulePatch(BaseModel):
 class RuntimeStats:
  fps: float = 0.0
  infer_ms: float = 0.0
+ pose_ms: float = 0.0
  people: int = 0
  latest_jpeg: bytes | None = None
+ frame_age_ms: float | None = None  # None until the current source has delivered a frame
 
 
 class PipelineRunner:
@@ -122,6 +129,7 @@ class PipelineRunner:
      tracker: Tracker | None = None,
      source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
      tracker_factory: Callable[[], Tracker] = PersonTracker,
+     analyzer: Analyzer | None = None,
      poll_interval: float = 0.03,
  ) -> None:
      self.db = db
@@ -138,6 +146,7 @@ class PipelineRunner:
 
      self._source_factory = source_factory
      self._tracker_factory = tracker_factory
+     self._analyzer: Analyzer = analyzer if analyzer is not None else NullAnalyzer()
      self._poll_interval = poll_interval
 
      self._lock = threading.RLock()
@@ -145,6 +154,7 @@ class PipelineRunner:
      self._tracker: Tracker | None = tracker
      self._stats = RuntimeStats()
      self._frame_times: deque[float] = deque()
+     self._last_frame_at: float | None = None  # capture time of the last frame read from the source
      self._last_cleanup_at: float | None = None
 
      self._stop_event = threading.Event()
@@ -156,6 +166,10 @@ class PipelineRunner:
          if self._tracker is not None:
              return self._tracker.name
      return "yolo11n-bytetrack"
+
+ @property
+ def analyzer_name(self) -> str:
+     return self._analyzer.name
 
  def get_source_config(self) -> SourceConfig | None:
      """Current source for API responses, with camera credentials masked."""
@@ -181,6 +195,7 @@ class PipelineRunner:
      with self._lock:
          old_source = self._source
          self._source = new_source
+         self._last_frame_at = None
      if old_source is not None:
          old_source.close()
      self.settings.set_source(config)
@@ -201,9 +216,21 @@ class PipelineRunner:
          return RuntimeStats(
              fps=round(len(self._frame_times) / FPS_WINDOW_SECONDS, 1),
              infer_ms=self._stats.infer_ms,
+             pose_ms=self._stats.pose_ms,
              people=self._stats.people,
              latest_jpeg=self._stats.latest_jpeg,
+             frame_age_ms=self._frame_age_ms(),
          )
+
+ def _frame_age_ms(self) -> float | None:
+     # A source with its own reader thread (RtspSource) knows when its newest frame arrived, even if
+     # the pipeline has not taken it yet; for the others it is when the pipeline read the frame.
+     captured = getattr(self._source, "last_frame_at", None)
+     if captured is None:
+         captured = self._last_frame_at
+     if captured is None:
+         return None
+     return round(max(0.0, self.clock.now() - captured) * 1000.0, 1)
 
  def _ensure_tracker(self) -> Tracker:
      with self._lock:
@@ -228,6 +255,10 @@ class PipelineRunner:
          return False
 
      frame = source.read()
+     if frame is not None:
+         with self._lock:
+             if self._source is source:
+                 self._last_frame_at = getattr(source, "last_frame_at", None) or self.clock.now()
      if frame is None:
          offline_hit = self.engine.check_camera_offline(now, armed=armed)
          if offline_hit is not None:
@@ -240,6 +271,7 @@ class PipelineRunner:
      infer_start = time.perf_counter()
      tracks = tracker.track(boxed)
      infer_ms = (time.perf_counter() - infer_start) * 1000.0
+     tracks, pose_ms = self._analyze_poses(boxed, tracks, armed)
      annotated = annotate_frame(boxed, tracks)
      jpeg = encode_jpeg(annotated)
 
@@ -247,9 +279,9 @@ class PipelineRunner:
      with self._lock:
          self._frame_times.append(self.clock.now())
          self._drop_old_frame_times()
-         self._stats.infer_ms = round(
-             infer_ms if self._stats.infer_ms == 0.0 else (0.8 * self._stats.infer_ms + 0.2 * infer_ms), 1
-         )
+         self._stats.infer_ms = _smooth(self._stats.infer_ms, infer_ms)
+         if pose_ms is not None:
+             self._stats.pose_ms = _smooth(self._stats.pose_ms, pose_ms)
          self._stats.people = people_count
          self._stats.latest_jpeg = jpeg
 
@@ -259,6 +291,18 @@ class PipelineRunner:
 
      self.incidents.check_escalations(now)
      return True
+
+ def _analyze_poses(self, frame: np.ndarray, tracks: list[Track], armed: bool) -> tuple[list[Track], float | None]:
+     """Keypoints for the people in forbidden zones with pose rules, while armed; nobody else."""
+     candidates = self.engine.pose_candidates(tracks, armed=armed)
+     if not candidates:
+         return tracks, None
+     start = time.perf_counter()
+     keypoints = self._analyzer.analyze(frame, candidates)
+     pose_ms = (time.perf_counter() - start) * 1000.0
+     by_track = {id(t): kp for t, kp in zip(candidates, keypoints)}
+     analyzed = [t.model_copy(update={"keypoints": by_track[id(t)]}) if id(t) in by_track else t for t in tracks]
+     return analyzed, pose_ms
 
  def _run_loop(self) -> None:
      while not self._stop_event.is_set():
@@ -288,6 +332,44 @@ class PipelineRunner:
              self._source = None
 
 
+class PipelineControl:
+ """SystemControl for the Telegram commands, on top of the running pipeline (Adapter)."""
+
+ def __init__(self, pipeline: PipelineRunner) -> None:
+     self._p = pipeline
+
+ def set_arming_mode(self, mode: ArmingMode) -> ArmingState:
+     return set_arming_mode(self._p, mode)
+
+ def status(self) -> SystemStatus:
+     stats = self._p.get_stats()
+     open_incidents = sum(1 for i in self._p.incidents_repo.recent(500) if i.status in ("open", "escalated"))
+     return SystemStatus(
+         arming=self._p.arming.state(self._p.clock.now()),
+         fps=stats.fps,
+         people=stats.people,
+         open_incidents=open_incidents,
+     )
+
+ def current_frame(self) -> bytes | None:
+     stats = self._p.get_stats()
+     # A frame older than the fps window means the camera stopped: no stale photo.
+     return stats.latest_jpeg if stats.fps > 0 else None
+
+
+def set_arming_mode(p: PipelineRunner, mode: ArmingMode) -> ArmingState:
+ """Change only the arming mode (Telegram /arm, /disarm, /schedule, "Sunt eu"), keep the schedule."""
+ cfg = p.arming.configure(p.arming.get_config().model_copy(update={"mode": mode}))
+ p.settings.set_arming(cfg)
+ logger.info("arming mode set to %s", mode)
+ return p.arming.state(p.clock.now())
+
+
+def _smooth(previous: float, sample: float) -> float:
+ """Exponential moving average for the timings shown in /api/health."""
+ return round(sample if previous == 0.0 else 0.8 * previous + 0.2 * sample, 1)
+
+
 def _pipeline(request: Request) -> PipelineRunner:
  return request.app.state.pipeline
 
@@ -308,6 +390,9 @@ def create_app(
  retention_days: float | None = None,
  source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
  tracker_factory: Callable[[], Tracker] = PersonTracker,
+ analyzer: Analyzer | None = None,
+ analyzer_factory: Callable[[], Analyzer] = create_analyzer_from_env,
+ describer: Describer | None = None,
  auto_start: bool = True,
 ) -> FastAPI:
  @asynccontextmanager
@@ -360,6 +445,10 @@ def create_app(
              incidents_mgr.mark_false_alarm(incident_id, now)
          elif action == "snooze":
              incidents_mgr.snooze(incident_id, now)
+         elif action == "disarm":
+             # "Sunt eu / Dezarmează": the owner is there, so this alert was not a break-in.
+             incidents_mgr.mark_false_alarm(incident_id, now)
+             set_arming_mode(app.state.pipeline, "disarmed")
 
      active_notifier = notifier if notifier is not None else create_notifier(
          on_action=handle_telegram_action, snooze_seconds=snooze_seconds
@@ -374,7 +463,16 @@ def create_app(
          repo=incidents_repo,
          async_delivery=(notifier is None),
      )
-     active_notifier.start()
+
+     # Optional (VIGILO_DESCRIBE=1): a local vision model describes each new incident's photo.
+     active_describer = describer if describer is not None else create_describer_from_env()
+     detach_describer = (
+         attach_incident_describer(
+             bus, active_describer, incidents_repo, snapshots, async_delivery=(describer is None)
+         )
+         if active_describer is not None
+         else (lambda: None)
+     )
 
      pipeline = PipelineRunner(
          db=db,
@@ -392,8 +490,15 @@ def create_app(
          tracker=tracker,
          source_factory=source_factory,
          tracker_factory=tracker_factory,
+         # The pose model itself loads only when a person first stands in a zone with a pose rule.
+         analyzer=analyzer if analyzer is not None else analyzer_factory(),
      )
      app.state.pipeline = pipeline
+     if isinstance(active_notifier, TelegramNotifier):
+         router = CommandRouter(PipelineControl(pipeline), now=resolved_clock.now)
+         active_notifier.set_command_handler(router.handle)
+     # Started after the pipeline exists: button presses and commands act on it.
+     active_notifier.start()
      if auto_start:
          pipeline.start()
 
@@ -401,6 +506,7 @@ def create_app(
          yield
      finally:
          pipeline.stop()
+         detach_describer()
          detach_notifier()
          active_notifier.stop()
          db.close()
@@ -422,6 +528,9 @@ def create_app(
          "detector": p.tracker_name,
          "fps": stats.fps,
          "infer_ms": stats.infer_ms,
+         "analyzer": p.analyzer_name,
+         "pose_ms": stats.pose_ms,
+         "frame_age_ms": stats.frame_age_ms,
          "armed_now": p.arming.is_armed(p.clock.now()),
      }
 
@@ -597,7 +706,10 @@ def create_app(
          return {
              "type": "status",
              "fps": stats.fps,
+             "frame_age_ms": stats.frame_age_ms,
              "armed_now": p.arming.is_armed(p.clock.now()),
+             # Lets the dashboard follow a mode changed from Telegram (/arm, /disarm, /schedule).
+             "arming_mode": p.arming.get_config().mode,
              "people": stats.people,
              "snooze_seconds": p.incidents.snooze_seconds,
          }

@@ -42,11 +42,31 @@ def letterbox_640x480(frame: np.ndarray) -> np.ndarray:
  return canvas
 
 
+# COCO limbs: arms, shoulders, torso, hips, legs.
+SKELETON = ((5, 7), (7, 9), (6, 8), (8, 10), (5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16))
+SKELETON_MIN_CONF = 0.5
+
+
+def _draw_skeleton(frame: np.ndarray, keypoints: Sequence[tuple[float, float, float]]) -> None:
+ h, w = frame.shape[:2]
+ points = [
+     (int(round(x * w)), int(round(y * h))) if c >= SKELETON_MIN_CONF else None for x, y, c in keypoints
+ ]
+ for a, b in SKELETON:
+     if a < len(points) and b < len(points) and points[a] and points[b]:
+         cv2.line(frame, points[a], points[b], (248, 189, 56), 2, cv2.LINE_AA)
+ for point in points:
+     if point:
+         cv2.circle(frame, point, 3, (248, 189, 56), -1, cv2.LINE_AA)
+
+
 def annotate_frame(frame: np.ndarray, tracks: Sequence[Track]) -> np.ndarray:
- """Draw person bounding boxes and track IDs on a 640x480 frame."""
+ """Draw person boxes, track IDs and, for analyzed people, the pose skeleton on a 640x480 frame."""
  annotated = frame.copy()
  h, w = annotated.shape[:2]
  for track in tracks:
+     if track.keypoints:
+         _draw_skeleton(annotated, track.keypoints)
      x1, y1, x2, y2 = track.box
      px1 = int(round(x1 * w))
      py1 = int(round(y1 * h))

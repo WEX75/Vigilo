@@ -5,9 +5,13 @@ import {
   whyNoAlerts,
   countIncidents,
   describeRule,
+  followArmingMode,
   formatDuration,
-  isNewHighIncident,
+  incidentSummary,
+  isPoseRule,
   mergeIncidents,
+  needsForbiddenZone,
+  ruleLabel,
   zoneFromApi,
   zoneToApi,
 } from './mapping.js';
@@ -45,6 +49,51 @@ test('a backend zone is converted back to stage pixels', () => {
   });
 });
 
+test('a rectangle zone from the backend, polygon included, stays a rectangle', () => {
+  const fromApi = zoneFromApi({
+    id: 'z1',
+    name: 'Intrare',
+    kind: 'normal',
+    rect: [0.1, 0.1, 0.5, 0.5],
+    polygon: [[0.1, 0.1], [0.6, 0.1], [0.6, 0.6], [0.1, 0.6]],
+  });
+  assert.equal(fromApi.puncte, undefined);
+  assert.deepEqual(fromApi.coordonate, { x: 64, y: 48, width: 320, height: 240 });
+});
+
+test('a drawn polygon becomes normalized points, without a rect', () => {
+  const body = zoneToApi({
+    nume: 'Podea',
+    tip: 'interzisa',
+    puncte: [{ x: 64, y: 480 }, { x: 576, y: 480 }, { x: 384, y: 240 }, { x: 256, y: 240 }],
+  });
+  assert.deepEqual(body, {
+    name: 'Podea',
+    kind: 'forbidden',
+    polygon: [[0.1, 1], [0.9, 1], [0.6, 0.5], [0.4, 0.5]],
+  });
+});
+
+test('polygon points outside the frame are clamped and rounded', () => {
+  const { polygon } = zoneToApi({
+    nume: 'Podea',
+    tip: 'normala',
+    puncte: [{ x: -5, y: 500 }, { x: 700, y: 10 }, { x: 100.123456, y: 33.333333 }],
+  });
+  assert.deepEqual(polygon, [[0, 1], [1, 0.0208], [0.1564, 0.0694]]);
+  for (const [x, y] of polygon) assert.ok(x >= 0 && x <= 1 && y >= 0 && y <= 1);
+});
+
+test('a backend polygon comes back as stage pixels and survives a round trip', () => {
+  const puncte = [{ x: 64, y: 480 }, { x: 576, y: 480 }, { x: 384, y: 240 }, { x: 256, y: 240 }];
+  const body = zoneToApi({ nume: 'Podea', tip: 'interzisa', puncte });
+  // What the backend answers: the polygon plus its bounding rect.
+  const fromApi = zoneFromApi({ id: 'z2', ...body, rect: [0.1, 0.5, 0.8, 0.5] });
+  assert.deepEqual(fromApi.puncte, puncte);
+  assert.equal(fromApi.tip, 'interzisa');
+  assert.deepEqual(fromApi.coordonate, { x: 64, y: 240, width: 512, height: 240 });
+});
+
 test('a rule carries only the fields of its type', () => {
   const form = { seconds: '15', min_people: '3', entries: '4', window_seconds: '600', severity: 'low' };
   assert.deepEqual(buildRule({ ...form, type: 'loiter' }, 'z1'), {
@@ -56,6 +105,18 @@ test('a rule carries only the fields of its type', () => {
   assert.deepEqual(buildRule({ ...form, type: 'repeated_entries' }, 'z1'), {
     zone_id: 'z1', type: 'repeated_entries', severity: 'low', entries: 4, window_seconds: 600,
   });
+});
+
+test('pose rules are always low severity and need a forbidden zone', () => {
+  const form = { type: 'crouching', seconds: '5', severity: 'high' };
+  assert.deepEqual(buildRule(form, 'z1'), { zone_id: 'z1', type: 'crouching', severity: 'low', seconds: 5 });
+  assert.equal(isPoseRule('lying_still'), true);
+  assert.equal(isPoseRule('loiter'), false);
+  assert.deepEqual(
+    ['loiter', 'group', 'intrusion', 'crouching', 'hands_high', 'lying_still'].map(needsForbiddenZone),
+    [true, false, false, true, true, true],
+  );
+  assert.equal(ruleLabel('hands_high'), 'Mâini ridicate');
 });
 
 test('invalid rule numbers are rejected', () => {
@@ -80,13 +141,18 @@ test('incidents are updated in place, newest first', () => {
   assert.deepEqual(merged.map((i) => [i.id, i.status]), [[3, 'open'], [2, 'open'], [1, 'acknowledged']]);
 });
 
-test('only an incident that becomes high while open is a new high incident', () => {
-  const high = { id: 1, severity: 'high', status: 'open' };
-  assert.equal(isNewHighIncident([], high), true);
-  assert.equal(isNewHighIncident([{ ...high, severity: 'low' }], high), true);
-  assert.equal(isNewHighIncident([high], high), false);
-  assert.equal(isNewHighIncident([], { ...high, severity: 'low' }), false);
-  assert.equal(isNewHighIncident([], { ...high, status: 'acknowledged' }), false);
+test('an incident is summarized in Romanian with zone, rules, people and local time', () => {
+  const incident = {
+    id: 7, opened_at: '2026-12-21T01:02:03+00:00', zone_name: 'Intrare',
+    rule_types: ['loiter', 'group'], people_count: 3,
+  };
+  const summary = incidentSummary(incident, { timeZone: 'Europe/Bucharest' });
+  assert.equal(summary.title, 'Vigilo: Staționare prelungită, Grup de persoane');
+  assert.equal(summary.time, '03:02:03');
+  assert.equal(summary.body, 'Zona Intrare, 3 persoane, ora 03:02:03');
+  const offline = incidentSummary({ ...incident, zone_name: null, rule_types: ['camera_offline'], people_count: 0 }, { timeZone: 'UTC' });
+  assert.equal(offline.body, 'Camera, ora 01:02:03');
+  assert.equal(incidentSummary({ ...incident, people_count: 1 }, { timeZone: 'UTC' }).people, '1 persoană');
 });
 
 test('incidents are counted per zone and rule type', () => {
@@ -110,6 +176,16 @@ test('the page explains why no alert can fire', () => {
   assert.match(whyNoAlerts([rule], { mode: 'disarmed', schedule }, false), /dezarmat/);
   assert.match(whyNoAlerts([rule], { mode: 'schedule', schedule }, false), /22:00/);
   assert.equal(whyNoAlerts([rule], { mode: 'schedule', schedule }, true), null);
+});
+
+test('the arming panel follows a mode changed from Telegram', () => {
+  const arming = { mode: 'schedule', schedule: { start: '22:00', end: '07:00' }, armed_now: true };
+  assert.equal(followArmingMode(arming, { arming_mode: 'schedule', armed_now: true }), arming);
+  assert.deepEqual(followArmingMode(arming, { arming_mode: 'disarmed', armed_now: false }), {
+    ...arming, mode: 'disarmed', armed_now: false,
+  });
+  assert.equal(followArmingMode(null, { arming_mode: 'armed' }), null);
+  assert.equal(followArmingMode(arming, {}), arming, 'an older backend without arming_mode');
 });
 
 test('durations are worded like the Telegram button', () => {

@@ -10,7 +10,16 @@ export const RULE_TYPES = {
   group: { label: 'Grup de persoane', defaults: { min_people: 3, seconds: 10 } },
   repeated_entries: { label: 'Intrări repetate', defaults: { entries: 3, window_seconds: 600 } },
   intrusion: { label: 'Intruziune', defaults: { seconds: 2 } },
+  // Pose rules: body posture at the door, always low severity (no siren), only in forbidden zones.
+  crouching: { label: 'Persoană ghemuită', defaults: { seconds: 5 }, pose: true },
+  hands_high: { label: 'Mâini ridicate', defaults: { seconds: 3 }, pose: true },
+  lying_still: { label: 'Persoană căzută, nemișcată', defaults: { seconds: 10 }, pose: true },
 };
+
+export const isPoseRule = (type) => Boolean(RULE_TYPES[type]?.pose);
+
+// Rules the backend evaluates only in forbidden zones.
+export const needsForbiddenZone = (type) => type === 'loiter' || isPoseRule(type);
 
 export const RULE_FIELDS = {
   seconds: { label: 'Durată (secunde)', min: 0 },
@@ -40,14 +49,36 @@ function normalizeSpan(start, length, total) {
   return [low / 1e4, (high - low) / 1e4];
 }
 
-export function zoneToApi({ nume, tip, coordonate }) {
+const normalizeCoordinate = (value, total) => Math.round((Math.min(Math.max(value, 0), total) / total) * 1e4) / 1e4;
+
+/**
+ * A zone drawn as a rectangle has coordonate; one drawn as a polygon also has puncte, its corners in
+ * stage pixels. A polygon is sent as polygon only: the backend derives rect from it.
+ */
+export function zoneToApi({ nume, tip, coordonate, puncte }) {
+  const zone = { name: nume, kind: tip === 'interzisa' ? 'forbidden' : 'normal' };
+  if (puncte) {
+    return {
+      ...zone,
+      polygon: puncte.map(({ x, y }) => [normalizeCoordinate(x, STAGE_WIDTH), normalizeCoordinate(y, STAGE_HEIGHT)]),
+    };
+  }
   const [x, width] = normalizeSpan(coordonate.x, coordonate.width, STAGE_WIDTH);
   const [y, height] = normalizeSpan(coordonate.y, coordonate.height, STAGE_HEIGHT);
-  return { name: nume, kind: tip === 'interzisa' ? 'forbidden' : 'normal', rect: [x, y, width, height] };
+  return { ...zone, rect: [x, y, width, height] };
 }
 
-export function zoneFromApi({ id, name, kind, rect: [x, y, width, height] }) {
-  return {
+// The backend stores a rectangle zone as the polygon of its four corners, in this order.
+function isRectangleCorners(polygon, [x, y, width, height]) {
+  const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+  return polygon.length === 4 && polygon.every(
+    ([px, py], i) => Math.abs(px - corners[i][0]) < 1e-6 && Math.abs(py - corners[i][1]) < 1e-6,
+  );
+}
+
+export function zoneFromApi({ id, name, kind, rect, polygon }) {
+  const [x, y, width, height] = rect;
+  const zone = {
     id,
     nume: name,
     tip: kind === 'forbidden' ? 'interzisa' : 'normala',
@@ -58,11 +89,15 @@ export function zoneFromApi({ id, name, kind, rect: [x, y, width, height] }) {
       height: height * STAGE_HEIGHT,
     },
   };
+  if (polygon && !isRectangleCorners(polygon, rect)) {
+    zone.puncte = polygon.map(([px, py]) => ({ x: px * STAGE_WIDTH, y: py * STAGE_HEIGHT }));
+  }
+  return zone;
 }
 
 /** Build the POST /api/rules body from form strings, or null if a number is invalid. */
 export function buildRule(form, zoneId) {
-  const rule = { zone_id: zoneId, type: form.type, severity: form.severity };
+  const rule = { zone_id: zoneId, type: form.type, severity: isPoseRule(form.type) ? 'low' : form.severity };
   for (const name of Object.keys(RULE_TYPES[form.type].defaults)) {
     const { min, integer } = RULE_FIELDS[name];
     const value = String(form[name]).trim() === '' ? NaN : Number(form[name]);
@@ -84,9 +119,27 @@ export function mergeIncidents(current, incoming) {
   return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, MAX_INCIDENTS);
 }
 
-export function isNewHighIncident(current, incident) {
-  const previous = current.find(({ id }) => id === incident.id);
-  return incident.severity === 'high' && incident.status === 'open' && previous?.severity !== 'high';
+const peopleText = (count) => {
+  if (count <= 0) return null;
+  return count === 1 ? '1 persoană' : `${count} persoane`;
+};
+
+/** Short Romanian wording of an incident, for the alarm overlay and the desktop notification. */
+export function incidentSummary(incident, { timeZone } = {}) {
+  const rules = incident.rule_types.map(ruleLabel).join(', ');
+  const zone = incident.zone_name ? `Zona ${incident.zone_name}` : 'Camera';
+  const time = new Date(incident.opened_at).toLocaleTimeString('ro-RO', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone,
+  });
+  const people = peopleText(incident.people_count);
+  return {
+    title: `Vigilo: ${rules}`,
+    zone,
+    rules,
+    people,
+    time,
+    body: [zone, people, `ora ${time}`].filter(Boolean).join(', '),
+  };
 }
 
 export function countIncidents(incidents) {
@@ -101,6 +154,12 @@ export function countIncidents(incidents) {
     }
   }
   return [...counts.values()].sort((a, b) => b.total - a.total);
+}
+
+/** The arming panel follows a mode changed elsewhere (Telegram /arm, /disarm, /schedule). */
+export function followArmingMode(arming, status) {
+  if (!arming || !status.arming_mode || arming.mode === status.arming_mode) return arming;
+  return { ...arming, mode: status.arming_mode, armed_now: status.armed_now };
 }
 
 /** Why a person in a zone would not raise an alert right now, or null if it would. */

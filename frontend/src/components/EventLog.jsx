@@ -1,8 +1,13 @@
 import React from 'react';
 import { backendUrl } from '../api';
 import { describeRule, formatDuration, ruleLabel, whyNoAlerts } from '../mapping';
-import { redaAlarmaSonora } from '../soundAlert';
 import { useStore } from '../store';
+
+const NOTIFICATION_TEXT = {
+  granted: 'Notificări desktop active',
+  denied: 'Notificări desktop blocate din setările browserului',
+  unsupported: 'Browserul nu suportă notificări desktop',
+};
 
 const STATUS_LABELS = {
   open: 'Deschis',
@@ -62,6 +67,11 @@ function IncidentItem({ incident }) {
               , persoane: {incident.people_count}
             </div>
           )}
+          {incident.description && (
+            <div className="text-slate-300 italic" title="Descriere generată local, din poza incidentului">
+              {incident.description}
+            </div>
+          )}
           <div className="text-slate-400">{formatTime(incident.opened_at)}</div>
         </div>
       </div>
@@ -91,10 +101,16 @@ export default function EventLog() {
   const armedNow = useStore((state) => state.status.armed_now);
   const connected = useStore((state) => state.connected);
   const soundReady = useStore((state) => state.soundReady);
+  const soundOn = useStore((state) => state.soundOn);
+  const toggleSound = useStore((state) => state.toggleSound);
+  const testSiren = useStore((state) => state.testSiren);
+  const notificationPermission = useStore((state) => state.notificationPermission);
+  const requestNotifications = useStore((state) => state.requestNotifications);
 
   const warnings = [
     connected && arming && whyNoAlerts(reguliActive, arming, armedNow),
-    !soundReady && 'Sunetul este blocat de browser până la primul click în pagină.',
+    !soundOn && 'Sunetul este oprit în acest browser: incidentele noi apar în listă, fără alarmă sonoră.',
+    soundOn && !soundReady && 'Sunetul este blocat de browser până la primul click în pagină.',
   ].filter(Boolean);
 
   return (
@@ -158,17 +174,45 @@ export default function EventLog() {
             <span className="w-2 h-5 bg-amber-400 rounded-sm"></span>
             Alerte Live
           </h2>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={redaAlarmaSonora}
-              className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-md font-medium transition cursor-pointer"
-            >
-              Testează sunetul
-            </button>
-            <span className="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">
-              {incidents.length}
+          <span className="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">
+            {incidents.length}
+          </span>
+        </div>
+
+        <div className="flex justify-between items-center mb-3">
+          <button
+            role="switch"
+            aria-checked={soundOn}
+            onClick={toggleSound}
+            className="flex items-center gap-2 text-xs font-medium text-slate-300 cursor-pointer"
+          >
+            <span className={`w-9 h-5 p-0.5 rounded-full transition ${soundOn ? 'bg-emerald-500' : 'bg-slate-600'}`}>
+              <span className={`block w-4 h-4 rounded-full bg-white transition ${soundOn ? 'translate-x-4' : ''}`}></span>
             </span>
-          </div>
+            {soundOn ? 'Sunet pornit' : 'Sunet oprit'}
+          </button>
+          <button
+            onClick={testSiren}
+            title="Sirena sună 3 secunde"
+            className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-md font-medium transition cursor-pointer"
+          >
+            Testează sunetul
+          </button>
+        </div>
+
+        <div className="mb-3 text-xs">
+          {notificationPermission === 'default' ? (
+            <button
+              onClick={requestNotifications}
+              className="w-full bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 px-2.5 py-1.5 rounded-md font-medium transition cursor-pointer"
+            >
+              Activează notificările desktop
+            </button>
+          ) : (
+            <p className={notificationPermission === 'granted' ? 'text-emerald-400' : 'text-slate-400'}>
+              {NOTIFICATION_TEXT[notificationPermission]}
+            </p>
+          )}
         </div>
 
         {warnings.map((warning) => (
