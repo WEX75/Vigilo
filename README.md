@@ -188,6 +188,9 @@ All settings are in `.env`, in the repository root (not in `backend/` or `fronte
 | `VIGILO_SOURCE_KIND` | `device` | `device` (webcam), `rtsp` (network camera) or `file` |
 | `VIGILO_SOURCE_URI` | `0` | webcam number, RTSP address or file path |
 | `VIGILO_CONF` | `0.25` | how sure the model must be that it sees a person, 0 to 1; higher means fewer false detections and more missed people |
+| `VIGILO_DESCRIBE` | empty | `1` adds a one-sentence description of what people do to each new incident, made by a vision model on this computer (see below) |
+| `VIGILO_DESCRIBE_MODEL` | `gemma3:4b` | the Ollama model used for descriptions |
+| `VIGILO_OLLAMA_URL` | `http://127.0.0.1:11434` | where Ollama runs; from Docker, `http://host.docker.internal:11434` with `extra_hosts` set |
 | `SNAPSHOT_RETENTION_DAYS` | `7` | days until incident photos are deleted |
 | `VIGILO_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | web pages allowed to use the API |
 | `VIGILO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | names under which the backend can be called |
