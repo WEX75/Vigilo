@@ -76,10 +76,15 @@ class Database:
                  severity TEXT NOT NULL,
                  status TEXT NOT NULL,
                  people_count INTEGER NOT NULL,
-                 snapshot_path TEXT
+                 snapshot_path TEXT,
+                 description TEXT
              );
              """
          )
+         # Databases created before the description column get it here.
+         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(incidents)")}
+         if "description" not in columns:
+             self.conn.execute("ALTER TABLE incidents ADD COLUMN description TEXT")
          self.conn.commit()
 
  def close(self) -> None:
@@ -283,6 +288,7 @@ class IncidentRepository:
          status=row["status"],
          people_count=int(row["people_count"]),
          snapshot_url=f"/api/incidents/{incident_id}/snapshot" if snap_path else None,
+         description=row["description"],
      )
 
  def create(
@@ -340,6 +346,12 @@ class IncidentRepository:
              "UPDATE incidents SET snapshot_path = ? WHERE id = ?",
              (snapshot_path, incident_id),
          )
+         self._db.conn.commit()
+         return self.get(incident_id)
+
+ def set_description(self, incident_id: int, description: str) -> Incident | None:
+     with self._db.lock:
+         self._db.conn.execute("UPDATE incidents SET description = ? WHERE id = ?", (description, incident_id))
          self._db.conn.commit()
          return self.get(incident_id)
 

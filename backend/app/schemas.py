@@ -124,6 +124,8 @@ class Incident(BaseModel):
  status: IncidentStatus
  people_count: int
  snapshot_url: str | None = None
+ # Optional one-sentence Romanian description of what people do (VIGILO_DESCRIBE=1), never who they are.
+ description: str | None = None
 
 
 class SourceConfig(BaseModel):

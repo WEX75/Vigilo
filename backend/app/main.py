@@ -32,6 +32,7 @@ from .database import (
  UnknownZoneError,
  ZoneRepository,
 )
+from .describe import Describer, attach_incident_describer, create_describer_from_env
 from .durations import seconds_from_env
 from .events import EventBus, InProcessEventBus
 from .incidents import (
@@ -373,6 +374,7 @@ def create_app(
  tracker_factory: Callable[[], Tracker] = PersonTracker,
  analyzer: Analyzer | None = None,
  analyzer_factory: Callable[[], Analyzer] = create_analyzer_from_env,
+ describer: Describer | None = None,
  auto_start: bool = True,
 ) -> FastAPI:
  @asynccontextmanager
@@ -444,6 +446,16 @@ def create_app(
          async_delivery=(notifier is None),
      )
 
+     # Optional (VIGILO_DESCRIBE=1): a local vision model describes each new incident's photo.
+     active_describer = describer if describer is not None else create_describer_from_env()
+     detach_describer = (
+         attach_incident_describer(
+             bus, active_describer, incidents_repo, snapshots, async_delivery=(describer is None)
+         )
+         if active_describer is not None
+         else (lambda: None)
+     )
+
      pipeline = PipelineRunner(
          db=db,
          zones=zones,
@@ -476,6 +488,7 @@ def create_app(
          yield
      finally:
          pipeline.stop()
+         detach_describer()
          detach_notifier()
          active_notifier.stop()
          db.close()

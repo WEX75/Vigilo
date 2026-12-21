@@ -67,6 +67,11 @@ function IncidentItem({ incident }) {
               , persoane: {incident.people_count}
             </div>
           )}
+          {incident.description && (
+            <div className="text-slate-300 italic" title="Descriere generată local, din poza incidentului">
+              {incident.description}
+            </div>
+          )}
           <div className="text-slate-400">{formatTime(incident.opened_at)}</div>
         </div>
       </div>
