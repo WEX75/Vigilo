@@ -1,0 +1,3 @@
+# Video clips (real people) and run outputs stay out of git.
+clips/
+results/
