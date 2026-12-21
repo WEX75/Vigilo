@@ -33,7 +33,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-RULE_TYPES = ("loiter", "group", "repeated_entries", "intrusion")
+RULE_TYPES = ("loiter", "group", "repeated_entries", "intrusion", "crouching", "hands_high", "lying_still")
+POSE_SECONDS = {"crouching": 5.0, "hands_high": 3.0, "lying_still": 10.0}  # the dashboard defaults
 INCIDENT_TYPES = (*RULE_TYPES, "camera_offline")
 OFFLINE_STEP_SECONDS = 0.5
 
@@ -57,6 +58,8 @@ class RuleParams:
             rule |= {"min_people": self.group_min_people, "seconds": self.group_seconds}
         elif rule_type == "repeated_entries":
             rule |= {"entries": self.entries, "window_seconds": self.window_seconds}
+        elif rule_type in POSE_SECONDS:
+            rule |= {"seconds": POSE_SECONDS[rule_type], "severity": "low"}
         else:
             rule["seconds"] = self.intrusion_seconds
         return rule

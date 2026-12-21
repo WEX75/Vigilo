@@ -52,7 +52,7 @@ def test_labels_are_parsed_with_defaults(tmp_path: Path) -> None:
     [
         ("a.mp4,0.1 0.2 0.5,forbidden,loiter,1,loiter,,", "zone"),
         ("a.mp4,0 0 1 1,forbidden,running,1,,,", "unknown"),
-        ("a.mp4,0 0 1 1,forbidden,loiter,1,crouching,,", "unknown"),
+        ("a.mp4,0 0 1 1,forbidden,loiter,1,sleeping,,", "unknown"),
         ("a.mp4,0 0 1 1,outside,loiter,1,,,", "zone_kind"),
     ],
 )
@@ -79,6 +79,7 @@ def test_rule_bodies_use_the_demo_values() -> None:
         "zone_id": "z", "type": "group", "severity": "high", "min_people": 3, "seconds": 10.0,
     }
     assert params.body("repeated_entries", "z")["window_seconds"] == 600.0
+    assert params.body("crouching", "z") == {"zone_id": "z", "type": "crouching", "severity": "low", "seconds": 5.0}
 
 
 def make_clip(path: Path, seconds: float, fps: int = 10) -> Path:
