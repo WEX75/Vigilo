@@ -176,6 +176,12 @@ curl http://localhost:8000/api/health
 
 If no alert can fire at the moment, the "Alerte Live" panel says why.
 
+### Drawing zones
+
+Above the video, choose **Dreptunghi** to drag a rectangle, or **Poligon** to click one corner at a time. Close a polygon with a double click or a click on its first point (at least 3 points), drag any corner to adjust it, then save.
+
+A person is inside a zone when the bottom of their box (their feet) is inside it, so draw the zone on the floor, not around the door frame. A camera mounted high sees the floor in perspective: a rectangular area in front of the door looks like a trapezoid, wide near the camera and narrow further away. Use a polygon and click the corners where the floor area actually is in the image. A rectangle around that trapezoid would also take in floor beside the door and alert on people walking past.
+
 ## Configuration
 
 All settings are in `.env`, in the repository root (not in `backend/` or `frontend/`). Git ignores the file; keep passwords and tokens only there. After a change, restart the backend; with Docker, run `docker compose up -d` again.

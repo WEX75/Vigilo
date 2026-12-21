@@ -49,14 +49,36 @@ function normalizeSpan(start, length, total) {
   return [low / 1e4, (high - low) / 1e4];
 }
 
-export function zoneToApi({ nume, tip, coordonate }) {
+const normalizeCoordinate = (value, total) => Math.round((Math.min(Math.max(value, 0), total) / total) * 1e4) / 1e4;
+
+/**
+ * A zone drawn as a rectangle has coordonate; one drawn as a polygon also has puncte, its corners in
+ * stage pixels. A polygon is sent as polygon only: the backend derives rect from it.
+ */
+export function zoneToApi({ nume, tip, coordonate, puncte }) {
+  const zone = { name: nume, kind: tip === 'interzisa' ? 'forbidden' : 'normal' };
+  if (puncte) {
+    return {
+      ...zone,
+      polygon: puncte.map(({ x, y }) => [normalizeCoordinate(x, STAGE_WIDTH), normalizeCoordinate(y, STAGE_HEIGHT)]),
+    };
+  }
   const [x, width] = normalizeSpan(coordonate.x, coordonate.width, STAGE_WIDTH);
   const [y, height] = normalizeSpan(coordonate.y, coordonate.height, STAGE_HEIGHT);
-  return { name: nume, kind: tip === 'interzisa' ? 'forbidden' : 'normal', rect: [x, y, width, height] };
+  return { ...zone, rect: [x, y, width, height] };
 }
 
-export function zoneFromApi({ id, name, kind, rect: [x, y, width, height] }) {
-  return {
+// The backend stores a rectangle zone as the polygon of its four corners, in this order.
+function isRectangleCorners(polygon, [x, y, width, height]) {
+  const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+  return polygon.length === 4 && polygon.every(
+    ([px, py], i) => Math.abs(px - corners[i][0]) < 1e-6 && Math.abs(py - corners[i][1]) < 1e-6,
+  );
+}
+
+export function zoneFromApi({ id, name, kind, rect, polygon }) {
+  const [x, y, width, height] = rect;
+  const zone = {
     id,
     nume: name,
     tip: kind === 'forbidden' ? 'interzisa' : 'normala',
@@ -67,6 +89,10 @@ export function zoneFromApi({ id, name, kind, rect: [x, y, width, height] }) {
       height: height * STAGE_HEIGHT,
     },
   };
+  if (polygon && !isRectangleCorners(polygon, rect)) {
+    zone.puncte = polygon.map(([px, py]) => ({ x: px * STAGE_WIDTH, y: py * STAGE_HEIGHT }));
+  }
+  return zone;
 }
 
 /** Build the POST /api/rules body from form strings, or null if a number is invalid. */
