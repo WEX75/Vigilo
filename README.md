@@ -191,6 +191,9 @@ All settings are in `.env`, in the repository root (not in `backend/` or `fronte
 | `VIGILO_CONF` | `0.25` | how sure the model must be that it sees a person, 0 to 1; higher means fewer false detections and more missed people |
 | `VIGILO_POSE` | `1` | `0` turns off the pose model; the crouching, hands high and lying still rules then never fire |
 | `VIGILO_POSE_WEIGHTS` | `yolo11n-pose.pt` | pose model file, downloaded on first use if missing |
+| `VIGILO_DESCRIBE` | empty | `1` adds a one-sentence description of what people do to each new incident, made by a vision model on this computer (see below) |
+| `VIGILO_DESCRIBE_MODEL` | `gemma3:4b` | the Ollama model used for descriptions |
+| `VIGILO_OLLAMA_URL` | `http://127.0.0.1:11434` | where Ollama runs; from Docker, `http://host.docker.internal:11434` with `extra_hosts` set |
 | `SNAPSHOT_RETENTION_DAYS` | `7` | days until incident photos are deleted |
 | `VIGILO_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | web pages allowed to use the API |
 | `VIGILO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | names under which the backend can be called |
@@ -234,6 +237,16 @@ VIGILO_ESCALATION_SECONDS=30
 ```
 
 Also create the loitering rule with 15 seconds instead of 60.
+
+### Incident descriptions (optional, off by default)
+
+With `VIGILO_DESCRIBE=1`, each new incident's photo is also sent to a vision model running on the same computer through [Ollama](https://ollama.com), which writes one Romanian sentence about what the people do ("Două persoane stau lângă ușa magazinului închis."). The photo never leaves the computer, the alert is not delayed, and any answer that mentions gender, age, hair or clothes is thrown away ([ADR-007](docs/ADR-007-incident-description.md)). The sentence appears under the incident in the dashboard.
+
+```bash
+ollama pull gemma3:4b   # about 3.3 GB
+```
+
+Measured on 21 December 2026 on the laptop above with `python scripts/bench_describe.py`, on four incident photos the model had not seen before: **69 seconds per photo** (68.5 to 69.5), the same with and without the graphics card allowed (Ollama used the processor). An N100 will be slower. The sentences were also unreliable: on an empty street the model saw three people, and on a photo with four people it counted two. Keep it off until a faster and more accurate model is found; the photo itself is what the owner should judge.
 
 ## Camera setup
 
@@ -330,3 +343,4 @@ Before real use, the shop needs a "Zonă supravegheată video" sign, cameras tha
 - [ADR-004: Running on an always-on computer in the shop](docs/ADR-004-deployment.md) (in Romanian).
 - [ADR-005: A second (pose) model only for people in forbidden zones](docs/ADR-005-multi-model-pipeline.md) (in Romanian, proposed). Crouching, hands high, lying still.
 - [ADR-006: A local RTSP proxy for cameras that ignore OPTIONS](docs/ADR-006-rtsp-proxy.md) (in Romanian, proposed).
+- [ADR-007: An optional incident description by a local vision model](docs/ADR-007-incident-description.md) (in Romanian, proposed, recommended off).
