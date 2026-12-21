@@ -160,6 +160,7 @@ def test_telegram_notifier_handles_callback_buttons_and_updates_incident(tmp_pat
                          "callback_query": {
                              "id": "cb-1",
                              "data": f"ack:{inc.id}",
+                             "message": {"chat": {"id": 1001}},
                          },
                      }
                  ],
@@ -238,7 +239,7 @@ def test_telegram_errors_are_logged_without_the_token(caplog: pytest.LogCaptureF
          client=httpx.Client(transport=httpx.MockTransport(handler)),
      )
      notifier.notify_incident(sample_incident(), snapshot=b"jpeg")
-     notifier.process_update({"callback_query": {"id": "cb-1", "data": "ack:1"}})
+     notifier.process_update({"callback_query": {"id": "cb-1", "data": "ack:1", "message": {"chat": {"id": 1001}}}})
      assert caplog.text.count(reason) == 2
      assert "SECRET" not in caplog.text
 

@@ -20,8 +20,11 @@ from .events import EventBus, Unsubscribe
 from .incidents import DEFAULT_SNOOZE_SECONDS, INCIDENTS_TOPIC
 from .schemas import Incident
 from .snapshots import SnapshotStore
+from .telegram_commands import BOT_COMMANDS, BotReply
 
 logger = logging.getLogger(__name__)
+
+CommandHandler = Callable[[str], BotReply]
 
 DEFAULT_TIMEZONE = "Europe/Bucharest"
 
@@ -37,6 +40,7 @@ _ACTION_CONFIRMATIONS_RO: dict[str, str] = {
  "ack": "Incident confirmat.",
  "false_alarm": "Incident marcat ca alarmă falsă.",
  "snooze": "Alertele pentru această zonă au fost ignorate timp de {snooze}.",
+ "disarm": "Sistem dezarmat. Incidentul a fost marcat ca alarmă falsă.",
 }
 
 
@@ -71,7 +75,8 @@ def build_inline_keyboard(incident_id: int, snooze_seconds: float = DEFAULT_SNOO
              {"text": "Mă ocup", "callback_data": f"ack:{incident_id}"},
              {"text": "Alarmă falsă", "callback_data": f"false_alarm:{incident_id}"},
              {"text": f"Ignoră {format_duration_ro(snooze_seconds)}", "callback_data": f"snooze:{incident_id}"},
-         ]
+         ],
+         [{"text": "Sunt eu / Dezarmează", "callback_data": f"disarm:{incident_id}"}],
      ]
  }
 
@@ -142,8 +147,23 @@ class ConsoleNotifier:
      pass
 
 
+def _chat_id_of(update: dict[str, Any]) -> str | None:
+ """Chat of a message, or of the message a pressed button belongs to."""
+ message = update.get("message")
+ if not isinstance(message, dict):
+     callback = update.get("callback_query")
+     message = callback.get("message") if isinstance(callback, dict) else None
+ chat = message.get("chat") if isinstance(message, dict) else None
+ chat_id = chat.get("id") if isinstance(chat, dict) else None
+ return None if chat_id is None else str(chat_id)
+
+
 class TelegramNotifier:
- """Sends incident photos/messages via Telegram Bot API and polls inline button callbacks."""
+ """Sends incident photos/messages via Telegram Bot API, polls button presses and commands.
+
+ Only TELEGRAM_CHAT_ID and TELEGRAM_ESCALATION_CHAT_ID may press buttons or send commands.
+ Anything else is ignored and logged with its chat ID, never with its text.
+ """
 
  def __init__(
      self,
@@ -154,6 +174,7 @@ class TelegramNotifier:
      client: httpx.Client | None = None,
      tz_name: str = DEFAULT_TIMEZONE,
      on_action: Callable[[str, int], Any] | None = None,
+     on_command: CommandHandler | None = None,
      poll_timeout: int = 10,
      retry_seconds: float = 1.0,
      snooze_seconds: float = DEFAULT_SNOOZE_SECONDS,
@@ -161,16 +182,20 @@ class TelegramNotifier:
      self._token = token.strip()
      self._chat_id = chat_id.strip()
      self._escalation_chat_id = escalation_chat_id.strip() if escalation_chat_id else None
+     self._allowed_chats = {c for c in (self._chat_id, self._escalation_chat_id) if c}
      self._base_url = f"https://api.telegram.org/bot{self._token}"
      self._owns_client = client is None
      self._client = client or httpx.Client(timeout=float(poll_timeout + 5))
      self._tz_name = tz_name
      self._on_action = on_action
+     self._on_command = on_command
      self._poll_timeout = poll_timeout
      self._retry_seconds = retry_seconds
      self._snooze_seconds = snooze_seconds
 
      self._offset = 0
+     self._commands_registered = False
+     self._register_error: str | None = None
      self._stop_event = threading.Event()
      self._poll_thread: threading.Thread | None = None
 
@@ -186,6 +211,50 @@ class TelegramNotifier:
 
  def set_action_handler(self, handler: Callable[[str, int], Any] | None) -> None:
      self._on_action = handler
+
+ def set_command_handler(self, handler: CommandHandler | None) -> None:
+     self._on_command = handler
+
+ def register_commands(self) -> bool:
+     """Publish the command list (setMyCommands), so Telegram shows it in the "/" menu."""
+     try:
+         resp = self._client.post(
+             f"{self._base_url}/setMyCommands",
+             json={"commands": [{"command": name, "description": text} for name, text in BOT_COMMANDS]},
+         )
+         resp.raise_for_status()
+     except httpx.HTTPError as exc:
+         error = self._describe_error(exc)
+         if error != self._register_error:  # retried on every poll, logged once per reason
+             logger.error("failed to register Telegram commands: %s", error)
+         self._register_error = error
+         return False
+     self._commands_registered = True
+     self._register_error = None
+     logger.info("Telegram commands registered: %s", ", ".join(f"/{name}" for name, _ in BOT_COMMANDS))
+     return True
+
+ def _send_reply(self, chat_id: str, reply: BotReply) -> None:
+     try:
+         if reply.photo:
+             resp = self._client.post(
+                 f"{self._base_url}/sendPhoto",
+                 data={"chat_id": chat_id, "caption": reply.text},
+                 files={"photo": ("vigilo.jpg", reply.photo, "image/jpeg")},
+             )
+         else:
+             resp = self._client.post(f"{self._base_url}/sendMessage", json={"chat_id": chat_id, "text": reply.text})
+         resp.raise_for_status()
+     except httpx.HTTPError as exc:
+         logger.error("failed to send Telegram reply: %s", self._describe_error(exc))
+
+ def _process_message(self, message: dict[str, Any], chat_id: str) -> bool:
+     text = message.get("text")
+     if not isinstance(text, str) or self._on_command is None:
+         return False
+     reply = self._on_command(text)
+     self._send_reply(chat_id, reply)
+     return True
 
  def notify_incident(
      self,
@@ -230,10 +299,21 @@ class TelegramNotifier:
          )
 
  def process_update(self, update: dict[str, Any]) -> bool:
-     """Handle a single Telegram update dict containing a callback_query."""
-     callback = update.get("callback_query")
-     if not isinstance(callback, dict):
+     """Handle one Telegram update: a pressed button (callback_query) or a command message."""
+     kind = "message" if isinstance(update.get("message"), dict) else "callback_query"
+     if not isinstance(update.get(kind), dict):
          return False
+
+     chat_id = _chat_id_of(update)
+     if chat_id is None or chat_id not in self._allowed_chats:
+         # The text is not logged: it may be anything a stranger typed.
+         logger.warning("Telegram %s from unauthorized chat %s ignored", kind, chat_id or "unknown")
+         return False
+
+     if kind == "message":
+         return self._process_message(update["message"], chat_id)
+
+     callback = update["callback_query"]
 
      callback_id = str(callback.get("id", ""))
      raw_data = str(callback.get("data", ""))
@@ -276,7 +356,7 @@ class TelegramNotifier:
          params={
              "offset": self._offset,
              "timeout": self._poll_timeout,
-             "allowed_updates": json.dumps(["callback_query"]),
+             "allowed_updates": json.dumps(["callback_query", "message"]),
          },
      )
      resp.raise_for_status()
@@ -298,6 +378,9 @@ class TelegramNotifier:
      last_error: str | None = None
      while not self._stop_event.is_set():
          try:
+             if not self._commands_registered and self._on_command is not None:
+                 # Done here, not in start(), so a slow network never delays the backend start.
+                 self.register_commands()
              self.poll_once()
              last_error = None
          except httpx.HTTPError as exc:
