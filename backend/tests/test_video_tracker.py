@@ -61,11 +61,12 @@ def test_rtsp_source_reconnects_after_drop() -> None:
          return _MockCapture([], fail_first=True)
      return _MockCapture([f1])
 
- src = RtspSource("rtsp://example/stream", capture_factory=factory, reconnect_delay=0.0)
+ # The frame comes from the background reader, so read() waits for it instead of reading inline.
+ src = RtspSource("rtsp://example/stream", capture_factory=factory, reconnect_delay=0.01, read_timeout=2.0)
  frame = src.read()
- assert attempts == 2
- assert frame is not None and np.array_equal(frame, f1)
  src.close()
+ assert attempts >= 2
+ assert frame is not None and np.array_equal(frame, f1)
 
 
 def test_device_and_fake_source() -> None:

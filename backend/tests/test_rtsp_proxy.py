@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 import shutil
 import socket
+import time
 from collections.abc import Awaitable, Callable
 
 import pytest
 
 from app.rtsp_proxy import RtspProxy, camera_address, read_message, via_proxy
-from app.video import RtspSource
+from app.video import RTSP_FFMPEG_OPTIONS, RtspSource
 
 SDP = (
     "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=Fake camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n"
@@ -258,18 +260,18 @@ def test_rtsp_source_opens_the_camera_through_the_proxy_when_enabled(monkeypatch
         captures.append(RecordingCapture(target))
         return captures[-1]
 
-    source = RtspSource("rtsp://user:secret@172.20.10.9:554/live/ch1", capture_factory=factory, reconnect_delay=0)
+    source = RtspSource("rtsp://user:secret@172.20.10.9:554/live/ch1", capture_factory=factory, reconnect_delay=0.05)
     try:
+        wait_for_capture(captures)  # the background reader opens the capture
         target = captures[0].target
         assert target.startswith("rtsp://user:secret@127.0.0.1:") and target.endswith("/live/ch1")
         assert source.uri == "rtsp://user:secret@172.20.10.9:554/live/ch1", "the API still shows the camera"
         port = int(target.rsplit(":", 1)[1].split("/")[0])
         assert "RTSP/1.0 200 OK" in options_through(port)
-        import os
-
-        assert os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] == "rtsp_transport;tcp"
+        assert os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] == RTSP_FFMPEG_OPTIONS
     finally:
         source.close()
+    assert not source.running
     with pytest.raises(OSError):
         options_through(port)
 
@@ -277,8 +279,24 @@ def test_rtsp_source_opens_the_camera_through_the_proxy_when_enabled(monkeypatch
 def test_rtsp_source_without_the_proxy_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VIGILO_RTSP_PROXY", raising=False)
     captures: list[RecordingCapture] = []
-    RtspSource("rtsp://cam/live", capture_factory=lambda t: captures.append(RecordingCapture(t)) or captures[-1])
-    assert captures[0].target == "rtsp://cam/live"
+    source = RtspSource(
+        "rtsp://cam/live", capture_factory=lambda t: captures.append(RecordingCapture(t)) or captures[-1]
+    )
+    try:
+        wait_for_capture(captures)
+        assert captures[0].target == "rtsp://cam/live"
+        # TCP and the newest-frame reader are on with or without the proxy.
+        assert os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] == RTSP_FFMPEG_OPTIONS
+        assert source.running
+    finally:
+        source.close()
+
+
+def wait_for_capture(captures: list[RecordingCapture]) -> None:
+    deadline = time.monotonic() + 2.0
+    while not captures:
+        assert time.monotonic() < deadline, "the reader never opened the capture"
+        time.sleep(0.005)
 
 
 @pytest.mark.skipif(shutil.which("ffprobe") is None, reason="ffprobe not installed")
