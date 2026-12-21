@@ -210,6 +210,21 @@ def test_an_opencv_error_is_logged_by_type_only_and_the_reader_keeps_going(caplo
     assert "s3cret-pass" not in caplog.text
 
 
+def test_a_zero_reconnect_delay_does_not_busy_loop() -> None:
+    attempts = 0
+
+    def factory(_: str) -> FailingCapture:
+        nonlocal attempts
+        attempts += 1
+        return FailingCapture()
+
+    source = RtspSource(URI, capture_factory=factory, reconnect_delay=0.0)
+    time.sleep(0.2)
+    source.close()
+    # MIN_RECONNECT_DELAY is 10 ms: about 20 attempts in 0.2 s, not hundreds of thousands.
+    assert 1 <= attempts <= 30, attempts
+
+
 def test_throttled_warning_counts_what_it_suppressed() -> None:
     now = [100.0]
     throttle = ThrottledWarning(10.0, now=lambda: now[0])

@@ -79,6 +79,9 @@ FFMPEG_OPTIONS_ENV = "OPENCV_FFMPEG_CAPTURE_OPTIONS"
 # TCP: no lost UDP packets, so no smeared H.264/H.265 frames. nobuffer and low_delay: FFmpeg does not
 # hold frames back in its own buffer, so what we decode is what the camera sent last.
 RTSP_FFMPEG_OPTIONS = "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay"
+# Even with reconnect_delay=0 the reader pauses this long between attempts, so a camera that refuses
+# at once cannot keep a CPU core (and the GIL) busy.
+MIN_RECONNECT_DELAY = 0.01
 
 
 class ThrottledWarning:
@@ -133,7 +136,7 @@ class RtspSource:
          self._proxy = ThreadedRtspProxy(*camera_address(uri))
          self._target = via_proxy(uri, self._proxy.start())
      self._factory = capture_factory
-     self._reconnect_delay = reconnect_delay
+     self._reconnect_delay = max(reconnect_delay, MIN_RECONNECT_DELAY)
      self._read_timeout = read_timeout
      self._now = now
      self._join_timeout = join_timeout
