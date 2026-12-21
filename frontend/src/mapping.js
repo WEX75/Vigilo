@@ -103,6 +103,12 @@ export function countIncidents(incidents) {
   return [...counts.values()].sort((a, b) => b.total - a.total);
 }
 
+/** The arming panel follows a mode changed elsewhere (Telegram /arm, /disarm, /schedule). */
+export function followArmingMode(arming, status) {
+  if (!arming || !status.arming_mode || arming.mode === status.arming_mode) return arming;
+  return { ...arming, mode: status.arming_mode, armed_now: status.armed_now };
+}
+
 /** Why a person in a zone would not raise an alert right now, or null if it would. */
 export function whyNoAlerts(rules, arming, armedNow) {
   if (!rules.some((rule) => rule.enabled)) {

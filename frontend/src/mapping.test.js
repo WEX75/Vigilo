@@ -5,6 +5,7 @@ import {
   whyNoAlerts,
   countIncidents,
   describeRule,
+  followArmingMode,
   formatDuration,
   isNewHighIncident,
   mergeIncidents,
@@ -110,6 +111,16 @@ test('the page explains why no alert can fire', () => {
   assert.match(whyNoAlerts([rule], { mode: 'disarmed', schedule }, false), /dezarmat/);
   assert.match(whyNoAlerts([rule], { mode: 'schedule', schedule }, false), /22:00/);
   assert.equal(whyNoAlerts([rule], { mode: 'schedule', schedule }, true), null);
+});
+
+test('the arming panel follows a mode changed from Telegram', () => {
+  const arming = { mode: 'schedule', schedule: { start: '22:00', end: '07:00' }, armed_now: true };
+  assert.equal(followArmingMode(arming, { arming_mode: 'schedule', armed_now: true }), arming);
+  assert.deepEqual(followArmingMode(arming, { arming_mode: 'disarmed', armed_now: false }), {
+    ...arming, mode: 'disarmed', armed_now: false,
+  });
+  assert.equal(followArmingMode(null, { arming_mode: 'armed' }), null);
+  assert.equal(followArmingMode(arming, {}), arming, 'an older backend without arming_mode');
 });
 
 test('durations are worded like the Telegram button', () => {

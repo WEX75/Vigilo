@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { apiService } from './api';
 import { connectEvents } from './events';
-import { isNewHighIncident, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
+import { followArmingMode, isNewHighIncident, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
 import { deblocheazaSunetul, redaAlarmaSonora } from './soundAlert';
 import { loadSoundOn, saveSoundOn } from './soundSetting';
 
@@ -73,7 +73,7 @@ export const useStore = create((set, get) => {
       onClose: () => set({ connected: false, status: OFFLINE_STATUS }),
       onMessage: (message) => {
         if (message.type === 'incident') receiveIncidents([message.incident]);
-        else if (message.type === 'status') set({ status: message });
+        else if (message.type === 'status') set((state) => ({ status: message, arming: followArmingMode(state.arming, message) }));
       },
     }),
 
