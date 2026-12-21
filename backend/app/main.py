@@ -99,6 +99,7 @@ class RuntimeStats:
  infer_ms: float = 0.0
  people: int = 0
  latest_jpeg: bytes | None = None
+ frame_age_ms: float | None = None  # None until the current source has delivered a frame
 
 
 class PipelineRunner:
@@ -145,6 +146,7 @@ class PipelineRunner:
      self._tracker: Tracker | None = tracker
      self._stats = RuntimeStats()
      self._frame_times: deque[float] = deque()
+     self._last_frame_at: float | None = None  # capture time of the last frame read from the source
      self._last_cleanup_at: float | None = None
 
      self._stop_event = threading.Event()
@@ -181,6 +183,7 @@ class PipelineRunner:
      with self._lock:
          old_source = self._source
          self._source = new_source
+         self._last_frame_at = None
      if old_source is not None:
          old_source.close()
      self.settings.set_source(config)
@@ -203,7 +206,18 @@ class PipelineRunner:
              infer_ms=self._stats.infer_ms,
              people=self._stats.people,
              latest_jpeg=self._stats.latest_jpeg,
+             frame_age_ms=self._frame_age_ms(),
          )
+
+ def _frame_age_ms(self) -> float | None:
+     # A source with its own reader thread (RtspSource) knows when its newest frame arrived, even if
+     # the pipeline has not taken it yet; for the others it is when the pipeline read the frame.
+     captured = getattr(self._source, "last_frame_at", None)
+     if captured is None:
+         captured = self._last_frame_at
+     if captured is None:
+         return None
+     return round(max(0.0, self.clock.now() - captured) * 1000.0, 1)
 
  def _ensure_tracker(self) -> Tracker:
      with self._lock:
@@ -228,6 +242,10 @@ class PipelineRunner:
          return False
 
      frame = source.read()
+     if frame is not None:
+         with self._lock:
+             if self._source is source:
+                 self._last_frame_at = getattr(source, "last_frame_at", None) or self.clock.now()
      if frame is None:
          offline_hit = self.engine.check_camera_offline(now, armed=armed)
          if offline_hit is not None:
@@ -422,6 +440,7 @@ def create_app(
          "detector": p.tracker_name,
          "fps": stats.fps,
          "infer_ms": stats.infer_ms,
+         "frame_age_ms": stats.frame_age_ms,
          "armed_now": p.arming.is_armed(p.clock.now()),
      }
 
