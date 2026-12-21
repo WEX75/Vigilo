@@ -31,6 +31,9 @@ _RULE_LABELS_RO: dict[str, str] = {
  "repeated_entries": "intrări repetate",
  "intrusion": "intruziune în interior",
  "camera_offline": "cameră offline (flux video întrerupt)",
+ "crouching": "persoană ghemuită",
+ "hands_high": "mâini ridicate",
+ "lying_still": "persoană căzută, nemișcată",
 }
 
 _ACTION_CONFIRMATIONS_RO: dict[str, str] = {
