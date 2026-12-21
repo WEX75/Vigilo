@@ -1,8 +1,13 @@
 import React from 'react';
 import { backendUrl } from '../api';
 import { describeRule, formatDuration, ruleLabel, whyNoAlerts } from '../mapping';
-import { redaAlarmaSonora } from '../soundAlert';
 import { useStore } from '../store';
+
+const NOTIFICATION_TEXT = {
+  granted: 'Notificări desktop active',
+  denied: 'Notificări desktop blocate din setările browserului',
+  unsupported: 'Browserul nu suportă notificări desktop',
+};
 
 const STATUS_LABELS = {
   open: 'Deschis',
@@ -93,6 +98,9 @@ export default function EventLog() {
   const soundReady = useStore((state) => state.soundReady);
   const soundOn = useStore((state) => state.soundOn);
   const toggleSound = useStore((state) => state.toggleSound);
+  const testSiren = useStore((state) => state.testSiren);
+  const notificationPermission = useStore((state) => state.notificationPermission);
+  const requestNotifications = useStore((state) => state.requestNotifications);
 
   const warnings = [
     connected && arming && whyNoAlerts(reguliActive, arming, armedNow),
@@ -179,11 +187,27 @@ export default function EventLog() {
             {soundOn ? 'Sunet pornit' : 'Sunet oprit'}
           </button>
           <button
-            onClick={redaAlarmaSonora}
+            onClick={testSiren}
+            title="Sirena sună 3 secunde"
             className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-md font-medium transition cursor-pointer"
           >
             Testează sunetul
           </button>
+        </div>
+
+        <div className="mb-3 text-xs">
+          {notificationPermission === 'default' ? (
+            <button
+              onClick={requestNotifications}
+              className="w-full bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 px-2.5 py-1.5 rounded-md font-medium transition cursor-pointer"
+            >
+              Activează notificările desktop
+            </button>
+          ) : (
+            <p className={notificationPermission === 'granted' ? 'text-emerald-400' : 'text-slate-400'}>
+              {NOTIFICATION_TEXT[notificationPermission]}
+            </p>
+          )}
         </div>
 
         {warnings.map((warning) => (

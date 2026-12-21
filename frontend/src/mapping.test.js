@@ -6,7 +6,7 @@ import {
   countIncidents,
   describeRule,
   formatDuration,
-  isNewHighIncident,
+  incidentSummary,
   mergeIncidents,
   zoneFromApi,
   zoneToApi,
@@ -80,13 +80,18 @@ test('incidents are updated in place, newest first', () => {
   assert.deepEqual(merged.map((i) => [i.id, i.status]), [[3, 'open'], [2, 'open'], [1, 'acknowledged']]);
 });
 
-test('only an incident that becomes high while open is a new high incident', () => {
-  const high = { id: 1, severity: 'high', status: 'open' };
-  assert.equal(isNewHighIncident([], high), true);
-  assert.equal(isNewHighIncident([{ ...high, severity: 'low' }], high), true);
-  assert.equal(isNewHighIncident([high], high), false);
-  assert.equal(isNewHighIncident([], { ...high, severity: 'low' }), false);
-  assert.equal(isNewHighIncident([], { ...high, status: 'acknowledged' }), false);
+test('an incident is summarized in Romanian with zone, rules, people and local time', () => {
+  const incident = {
+    id: 7, opened_at: '2026-12-21T01:02:03+00:00', zone_name: 'Intrare',
+    rule_types: ['loiter', 'group'], people_count: 3,
+  };
+  const summary = incidentSummary(incident, { timeZone: 'Europe/Bucharest' });
+  assert.equal(summary.title, 'Vigilo: Staționare prelungită, Grup de persoane');
+  assert.equal(summary.time, '03:02:03');
+  assert.equal(summary.body, 'Zona Intrare, 3 persoane, ora 03:02:03');
+  const offline = incidentSummary({ ...incident, zone_name: null, rule_types: ['camera_offline'], people_count: 0 }, { timeZone: 'UTC' });
+  assert.equal(offline.body, 'Camera, ora 01:02:03');
+  assert.equal(incidentSummary({ ...incident, people_count: 1 }, { timeZone: 'UTC' }).people, '1 persoană');
 });
 
 test('incidents are counted per zone and rule type', () => {

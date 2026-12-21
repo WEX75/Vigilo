@@ -5,6 +5,7 @@ import EventLog from './components/EventLog';
 import StatsDropdown from './components/StatsDropdown';
 import ArmingPanel from './components/ArmingPanel';
 import SourcePanel from './components/SourcePanel';
+import AlarmOverlay from './components/AlarmOverlay';
 import { useStore } from './store';
 
 function App() {
@@ -69,6 +70,7 @@ function App() {
         </div>
       </main>
 
+      <AlarmOverlay />
     </div>
   );
 }

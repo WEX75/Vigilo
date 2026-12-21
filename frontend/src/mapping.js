@@ -84,9 +84,27 @@ export function mergeIncidents(current, incoming) {
   return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, MAX_INCIDENTS);
 }
 
-export function isNewHighIncident(current, incident) {
-  const previous = current.find(({ id }) => id === incident.id);
-  return incident.severity === 'high' && incident.status === 'open' && previous?.severity !== 'high';
+const peopleText = (count) => {
+  if (count <= 0) return null;
+  return count === 1 ? '1 persoană' : `${count} persoane`;
+};
+
+/** Short Romanian wording of an incident, for the alarm overlay and the desktop notification. */
+export function incidentSummary(incident, { timeZone } = {}) {
+  const rules = incident.rule_types.map(ruleLabel).join(', ');
+  const zone = incident.zone_name ? `Zona ${incident.zone_name}` : 'Camera';
+  const time = new Date(incident.opened_at).toLocaleTimeString('ro-RO', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone,
+  });
+  const people = peopleText(incident.people_count);
+  return {
+    title: `Vigilo: ${rules}`,
+    zone,
+    rules,
+    people,
+    time,
+    body: [zone, people, `ora ${time}`].filter(Boolean).join(', '),
+  };
 }
 
 export function countIncidents(incidents) {
