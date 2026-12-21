@@ -187,6 +187,7 @@ All settings are in `.env`, in the repository root (not in `backend/` or `fronte
 | `TELEGRAM_ESCALATION_CHAT_ID` | empty | the second contact, for unanswered alerts; if empty, the first one is alerted again |
 | `VIGILO_SOURCE_KIND` | `device` | `device` (webcam), `rtsp` (network camera) or `file` |
 | `VIGILO_SOURCE_URI` | `0` | webcam number, RTSP address or file path |
+| `VIGILO_RTSP_PROXY` | empty | `1` reaches RTSP cameras through a local proxy that answers `OPTIONS` (for cameras that never do, like the HomeGuard HGWOB-256) |
 | `VIGILO_CONF` | `0.25` | how sure the model must be that it sees a person, 0 to 1; higher means fewer false detections and more missed people |
 | `SNAPSHOT_RETENTION_DAYS` | `7` | days until incident photos are deleted |
 | `VIGILO_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | web pages allowed to use the API |
@@ -234,7 +235,7 @@ VIGILO_SOURCE_URI=rtsp://USER:PASSWORD@CAMERA_IP:554/PATH
 - Special characters in the password must be URL-encoded, for example `@` as `%40`.
 - A source saved from the dashboard is kept in the database and wins over `.env`. Put addresses with passwords in `.env`, not in the dashboard.
 
-### HomeGuard HGWOB-256: not working yet
+### HomeGuard HGWOB-256: through the local proxy (not yet tried on the camera)
 
 This is the camera the team has. It is a Wi-Fi and Ethernet network camera; its cable carries only power, so it cannot be used as a USB webcam. What we found:
 
@@ -242,7 +243,15 @@ This is the camera the team has. It is a Wi-Fi and Ethernet network camera; its 
 - The credentials are under "Local account" in the Homeguardlive phone app. The username is not `admin`.
 - The camera never answers `OPTIONS`, the first request RTSP programs send. FFmpeg and OpenCV, which Vigilo uses, wait for that answer and hang.
 
-A possible fix is a small local proxy that answers `OPTIONS` itself and forwards the rest to the camera. Until then, use a laptop webcam, a phone with an RTSP camera app, or a video file.
+Vigilo has a small RTSP proxy for this ([backend/app/rtsp_proxy.py](backend/app/rtsp_proxy.py), [ADR-006](docs/ADR-006-rtsp-proxy.md)). It runs inside the backend on `127.0.0.1`, answers `OPTIONS` itself and passes everything else to the camera unchanged. Turn it on in `.env`:
+
+```dotenv
+VIGILO_SOURCE_KIND=rtsp
+VIGILO_SOURCE_URI=rtsp://USER:PASSWORD@CAMERA_IP:554/live/ch1
+VIGILO_RTSP_PROXY=1
+```
+
+With the proxy on, video comes over the same TCP connection (`rtsp_transport;tcp`). The tests check it against a fake camera that ignores `OPTIONS`, and with the real FFmpeg: without the proxy FFmpeg stops at `OPTIONS`, with it FFmpeg goes on to `DESCRIBE`, `SETUP` and `PLAY`. It has not been tried on the HomeGuard camera itself yet. If it still does not work, use a laptop webcam, a phone with an RTSP camera app, or a video file.
 
 ## Tests and CI
 
@@ -290,3 +299,4 @@ Before real use, the shop needs a "Zonă supravegheată video" sign, cameras tha
 - [ADR-002: Frontend state and interactive drawing](docs/ADR-002-frontend-state-canvas.md) (in Romanian). Konva and Zustand.
 - [ADR-003: The move to night security and server-side video](docs/ADR-003-security-pivot.md) (in Romanian).
 - [ADR-004: Running on an always-on computer in the shop](docs/ADR-004-deployment.md) (in Romanian).
+- [ADR-006: A local RTSP proxy for cameras that ignore OPTIONS](docs/ADR-006-rtsp-proxy.md) (in Romanian, proposed).
