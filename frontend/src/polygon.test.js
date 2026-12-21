@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  appendPoint,
   canClosePolygon,
   clampToStage,
   flattenPoints,
@@ -30,10 +29,12 @@ test('clicks add corners, clamped to the image', () => {
   assert.deepEqual(points, [{ x: 10, y: 10 }, { x: 640, y: 0 }]);
 });
 
-test('the second click of a double click adds no extra corner', () => {
-  const points = appendPoint(triangle, { x: 151, y: 202 });
-  assert.equal(points, triangle);
-  assert.equal(appendPoint(triangle, { x: 300, y: 300 }).length, 4);
+test('a double click adds its corner and closes the polygon', () => {
+  const twoPoints = triangle.slice(0, 2);
+  const first = polygonClick(twoPoints, { x: 150, y: 200 });
+  assert.deepEqual(first, { points: triangle, closed: false });
+  // The second click of the double click lands on the corner just added.
+  assert.deepEqual(polygonClick(first.points, { x: 151, y: 202 }), { points: triangle, closed: true });
 });
 
 test('a click on the first point closes the polygon once it has 3 points', () => {
@@ -41,6 +42,14 @@ test('a click on the first point closes the polygon once it has 3 points', () =>
   assert.deepEqual(polygonClick(triangle, near), { points: triangle, closed: true });
   // Too early: nothing is added on top of the first point and the polygon stays open.
   assert.deepEqual(polygonClick(triangle.slice(0, 2), near), { points: triangle.slice(0, 2), closed: false });
+  // Nor on top of the last one.
+  assert.deepEqual(polygonClick(triangle.slice(0, 2), { x: 198, y: 103 }), { points: triangle.slice(0, 2), closed: false });
+});
+
+test('a flat polygon does not close, the user keeps adding corners', () => {
+  const flat = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 0 }];
+  assert.equal(polygonClick(flat, { x: 2, y: 1 }).closed, false);
+  assert.equal(polygonClick(flat, { x: 200, y: 100 }).points.length, 4);
 });
 
 test('dragging a point moves only that point and keeps it on the image', () => {

@@ -3,8 +3,7 @@
 import { STAGE_HEIGHT, STAGE_WIDTH } from './mapping.js';
 
 export const MIN_POLYGON_POINTS = 3;
-export const CLOSE_RADIUS = 10; // pixels around the first point where a click closes the polygon
-export const DUPLICATE_RADIUS = 4; // a click this close to the last point adds nothing (double click)
+export const CLOSE_RADIUS = 10; // pixels around the first or last point where a click closes the polygon
 export const MIN_POLYGON_AREA = 25; // square pixels; anything flatter is a line, not a zone
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -34,20 +33,21 @@ export function isNearFirstPoint(points, point) {
   return points.length > 0 && distance(points[0], point) <= CLOSE_RADIUS;
 }
 
-export function appendPoint(points, point) {
-  const clamped = clampToStage(point);
-  const last = points[points.length - 1];
-  if (last && distance(last, clamped) <= DUPLICATE_RADIUS) return points;
-  return [...points, clamped];
+export function isNearLastPoint(points, point) {
+  return points.length > 0 && distance(points[points.length - 1], point) <= CLOSE_RADIUS;
 }
 
 /**
- * One click while drawing: a click on the first point closes the polygon when it can be closed,
- * anywhere else it adds a corner.
+ * One click while drawing. A click on the first point, or on the last one, closes the polygon when it
+ * can be closed; anywhere else it adds a corner. The last point is how a double click works: its first
+ * click adds the corner, its second click lands on that corner. (Konva does not fire dblclick here,
+ * because the second click hits the new corner handle instead of the stage.)
  */
 export function polygonClick(points, point) {
-  if (isNearFirstPoint(points, point)) return { points, closed: canClosePolygon(points) };
-  return { points: appendPoint(points, point), closed: false };
+  if (isNearFirstPoint(points, point) || isNearLastPoint(points, point)) {
+    return { points, closed: canClosePolygon(points) };
+  }
+  return { points: [...points, clampToStage(point)], closed: false };
 }
 
 export function movePoint(points, index, point) {
