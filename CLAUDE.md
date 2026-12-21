@@ -96,7 +96,7 @@ REST, all under /api:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| GET | /api/health | {"status", "source", "detector", "fps", "infer_ms", "armed_now"}; fps is the number of frames processed per second, averaged over the last 2 seconds |
+| GET | /api/health | {"status", "source", "detector", "fps", "infer_ms", "frame_age_ms", "armed_now"}; fps is the number of frames processed per second, averaged over the last 2 seconds; frame_age_ms is the time since the newest frame arrived from the source (for RTSP, when the background reader got it from the camera), null until the current source has delivered a frame |
 | GET / PUT | /api/source | {"kind": "rtsp" \| "file" \| "device", "uri": "..."}; saved in the DB and reopened on restart; GET masks user:password@ in the uri |
 | GET | /api/video_feed | MJPEG multipart/x-mixed-replace, 640x480 |
 | GET / POST | /api/zones | {"name", "kind": "normal" \| "forbidden", "rect": [x, y, w, h]} normalized |
@@ -108,7 +108,7 @@ REST, all under /api:
 | GET | /api/incidents/{id}/snapshot | incident JPEG |
 | POST | /api/incidents/{id}/ack, /false_alarm, /snooze | actions from the UI and from Telegram |
 
-WebSocket /ws/events: server to client JSON, {"type": "incident", "incident": {...}} and {"type": "status", ...}.
+WebSocket /ws/events: server to client JSON, {"type": "incident", "incident": {...}} and {"type": "status", "fps", "frame_age_ms", "armed_now", "people", "snooze_seconds"}.
 
 Browser requests (REST and WebSocket) are accepted only from VIGILO_CORS_ORIGINS, by default the frontend on port 5173; a foreign Origin gets 403. This includes "Try it out" for POST and PUT in /docs, unless http://localhost:8000 is added to the list. The Host header must be in VIGILO_ALLOWED_HOSTS (default localhost and 127.0.0.1, against DNS rebinding), otherwise the answer is 400.
 
