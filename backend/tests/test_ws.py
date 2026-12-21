@@ -49,3 +49,27 @@ def test_ws_events_streams_status_and_new_incidents(tmp_path: Path) -> None:
          assert msg["event"] == "incident_opened"
          assert msg["incident"]["zone_name"] == "Intrare"
          assert msg["incident"]["rule_types"] == ["intrusion"]
+
+
+def test_ws_status_reports_how_old_the_last_frame_is(tmp_path: Path) -> None:
+ clock = FakeClock()
+ app = create_app(
+     source=FakeSource([np.zeros((480, 640, 3), dtype=np.uint8)]),
+     tracker=FakeTracker(),
+     db_path=tmp_path / "vigilo.db",
+     clock=clock,
+     notifier=FakeNotifier(),
+     snapshot_dir=tmp_path / "snaps",
+     auto_start=False,
+ )
+
+ with TestClient(app) as client:
+     with client.websocket_connect("/ws/events") as ws:
+         assert ws.receive_json()["frame_age_ms"] is None
+
+     app.state.pipeline.step_once()
+     clock.advance(0.4)
+     with client.websocket_connect("/ws/events") as ws:
+         status = ws.receive_json()
+         assert status["type"] == "status"
+         assert status["frame_age_ms"] == 400.0

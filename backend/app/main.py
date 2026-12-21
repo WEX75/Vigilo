@@ -616,6 +616,7 @@ def create_app(
          return {
              "type": "status",
              "fps": stats.fps,
+             "frame_age_ms": stats.frame_age_ms,
              "armed_now": p.arming.is_armed(p.clock.now()),
              "people": stats.people,
              "snooze_seconds": p.incidents.snooze_seconds,
