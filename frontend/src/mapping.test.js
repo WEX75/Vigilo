@@ -45,6 +45,51 @@ test('a backend zone is converted back to stage pixels', () => {
   });
 });
 
+test('a rectangle zone from the backend, polygon included, stays a rectangle', () => {
+  const fromApi = zoneFromApi({
+    id: 'z1',
+    name: 'Intrare',
+    kind: 'normal',
+    rect: [0.1, 0.1, 0.5, 0.5],
+    polygon: [[0.1, 0.1], [0.6, 0.1], [0.6, 0.6], [0.1, 0.6]],
+  });
+  assert.equal(fromApi.puncte, undefined);
+  assert.deepEqual(fromApi.coordonate, { x: 64, y: 48, width: 320, height: 240 });
+});
+
+test('a drawn polygon becomes normalized points, without a rect', () => {
+  const body = zoneToApi({
+    nume: 'Podea',
+    tip: 'interzisa',
+    puncte: [{ x: 64, y: 480 }, { x: 576, y: 480 }, { x: 384, y: 240 }, { x: 256, y: 240 }],
+  });
+  assert.deepEqual(body, {
+    name: 'Podea',
+    kind: 'forbidden',
+    polygon: [[0.1, 1], [0.9, 1], [0.6, 0.5], [0.4, 0.5]],
+  });
+});
+
+test('polygon points outside the frame are clamped and rounded', () => {
+  const { polygon } = zoneToApi({
+    nume: 'Podea',
+    tip: 'normala',
+    puncte: [{ x: -5, y: 500 }, { x: 700, y: 10 }, { x: 100.123456, y: 33.333333 }],
+  });
+  assert.deepEqual(polygon, [[0, 1], [1, 0.0208], [0.1564, 0.0694]]);
+  for (const [x, y] of polygon) assert.ok(x >= 0 && x <= 1 && y >= 0 && y <= 1);
+});
+
+test('a backend polygon comes back as stage pixels and survives a round trip', () => {
+  const puncte = [{ x: 64, y: 480 }, { x: 576, y: 480 }, { x: 384, y: 240 }, { x: 256, y: 240 }];
+  const body = zoneToApi({ nume: 'Podea', tip: 'interzisa', puncte });
+  // What the backend answers: the polygon plus its bounding rect.
+  const fromApi = zoneFromApi({ id: 'z2', ...body, rect: [0.1, 0.5, 0.8, 0.5] });
+  assert.deepEqual(fromApi.puncte, puncte);
+  assert.equal(fromApi.tip, 'interzisa');
+  assert.deepEqual(fromApi.coordonate, { x: 64, y: 240, width: 512, height: 240 });
+});
+
 test('a rule carries only the fields of its type', () => {
   const form = { seconds: '15', min_people: '3', entries: '4', window_seconds: '600', severity: 'low' };
   assert.deepEqual(buildRule({ ...form, type: 'loiter' }, 'z1'), {
