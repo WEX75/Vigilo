@@ -188,6 +188,8 @@ All settings are in `.env`, in the repository root (not in `backend/` or `fronte
 | `VIGILO_SOURCE_KIND` | `device` | `device` (webcam), `rtsp` (network camera) or `file` |
 | `VIGILO_SOURCE_URI` | `0` | webcam number, RTSP address or file path |
 | `VIGILO_CONF` | `0.25` | how sure the model must be that it sees a person, 0 to 1; higher means fewer false detections and more missed people |
+| `VIGILO_POSE` | `1` | `0` turns off the pose model; the crouching, hands high and lying still rules then never fire |
+| `VIGILO_POSE_WEIGHTS` | `yolo11n-pose.pt` | pose model file, downloaded on first use if missing |
 | `SNAPSHOT_RETENTION_DAYS` | `7` | days until incident photos are deleted |
 | `VIGILO_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | web pages allowed to use the API |
 | `VIGILO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | names under which the backend can be called |
@@ -272,6 +274,19 @@ Measured on 7 December 2026 on a laptop with an AMD Ryzen 7 260 (8 cores), on ba
 
 The laptop's own webcam gave similar numbers in an earlier run: 26 to 28 images per second and 30 to 32 ms. An Intel N100 mini PC has not been measured, and these numbers do not predict its speed. Measure it with the real camera before installing it in a shop.
 
+### With the pose model
+
+The pose model runs only on people inside a forbidden zone that has a pose rule, while armed ([ADR-005](docs/ADR-005-multi-model-pipeline.md)). Measured on 21 December 2026 on the same laptop (power mode not checked), with `python scripts/bench_pose.py` on 20 s synthetic clips at 640x480 (see [eval/](eval/README.md)), one zone over the whole frame, so everybody in view goes through the pose model (the worst case). Two runs each, alternated:
+
+| Clip | People sent to pose | `fps` without pose | `fps` with pose | `infer_ms` | `pose_ms` |
+| --- | --- | --- | --- | --- | --- |
+| 2 people, still | 3 boxes | 34.6, 32.8 | 19.1, 20.1 | 28 to 29 ms | 20.3 to 21.5 ms |
+| 4 people, still | 3 | 31.6, 33.0 | 19.3, 23.2 | 22.5 to 30 ms | 17.5 to 19.7 ms |
+| 4 people, infrared-like | 2 | 37.7, 40.1 | 25.3, 25.0 | 22 to 24.5 ms | 14.6 ms |
+| empty street | 0 | 42.9, 43.3 | 43.1, 43.5 | 21.5 to 21.7 ms | not run |
+
+About 7 ms per person. With nobody at the door it costs nothing.
+
 ## Privacy
 
 - **No face recognition and no identification.** The model only answers "is this a person". Tracking numbers are temporary and are not stored.
@@ -290,3 +305,4 @@ Before real use, the shop needs a "Zonă supravegheată video" sign, cameras tha
 - [ADR-002: Frontend state and interactive drawing](docs/ADR-002-frontend-state-canvas.md) (in Romanian). Konva and Zustand.
 - [ADR-003: The move to night security and server-side video](docs/ADR-003-security-pivot.md) (in Romanian).
 - [ADR-004: Running on an always-on computer in the shop](docs/ADR-004-deployment.md) (in Romanian).
+- [ADR-005: A second (pose) model only for people in forbidden zones](docs/ADR-005-multi-model-pipeline.md) (in Romanian, proposed). Crouching, hands high, lying still.
